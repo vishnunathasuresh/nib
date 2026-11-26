@@ -1,0 +1,12 @@
+{
+  "enabled": false,
+  "global": {
+    "pressKeys": true,
+    "softKeys": false,
+    "touchRing": true,
+    "softZones": {"enabled": true, "heightPercent": 6, "armPenButton": 1},
+    "pressureGamma": 1,
+    "bindings": {}
+  },
+  "apps": {}
+}
