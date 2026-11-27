@@ -74,8 +74,28 @@ export function ownBinding(profile: Profile, key: string) {
   return stored === undefined ? undefined : profile.bindings?.[stored]
 }
 
+const ringDefaults: Readonly<Record<string, string>> = {
+  "ring.zoom.cw": "Plus",
+  "ring.zoom.ccw": "Minus",
+  "ring.brush.cw": "RightBracket",
+  "ring.brush.ccw": "LeftBracket",
+  "ring.scroll.cw": "ScrollUp",
+  "ring.scroll.ccw": "ScrollDown",
+}
+
+export const isRingModeBinding = (key: string) => Object.hasOwn(ringDefaults, key.toLowerCase())
+
 export function effectiveBinding(settings: Settings, id: string | null, key: string) {
-  return ownBinding(profileFor(settings, id), key) ?? ownBinding(settings.global ?? {}, key) ?? ""
+  const profile = profileFor(settings, id)
+  const global = settings.global ?? {}
+  const binding = ownBinding(profile, key) ?? ownBinding(global, key)
+  if (binding !== undefined) return binding
+
+  const modeKey = key.toLowerCase()
+  if (!isRingModeBinding(modeKey)) return ""
+  const legacyKey = modeKey.replace(/^ring\.scroll\./, "ring.")
+  const legacy = legacyKey !== modeKey ? ownBinding(profile, legacyKey) ?? ownBinding(global, legacyKey) : undefined
+  return legacy ?? ringDefaults[modeKey]
 }
 
 export function updateProfile(settings: Settings, id: string | null, update: (profile: Profile) => Profile): Settings {
@@ -149,7 +169,8 @@ export function mergeSettings(
       const isBindings = path.length === 2 && path[0] === "global" && path[1] === "bindings"
         || path.length === 3 && path[0] === "apps" && path[2] === "bindings"
       const identity = isApps ? appIdentity : (key: string) =>
-        isBindings && /^(?:(?:express|pen|soft)\.\d+|ring\.(?:cw|ccw|center))$/i.test(key) ? key.toLowerCase() : key
+        isBindings && (isRingModeBinding(key) || /^(?:(?:express|pen|soft)\.\d+|ring\.(?:cw|ccw|center))$/i.test(key))
+          ? key.toLowerCase() : key
       const indexes = [original, edited, saved].map(record =>
         new Map(Object.keys(record).map(key => [identity(key), key])),
       )

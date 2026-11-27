@@ -22,6 +22,11 @@ Select a control on the device map to assign an action. The **Pen** tab
 includes the pressure curve. App profiles inherit individual settings from
 **All apps**. The desktop app checks for concurrent settings edits before saving.
 
+With **Remapping** and **Touch ring** on, pressing the ring's center cycles
+through **Canvas Zoom**, **Brush Size**, and **Page Scroll**. A desktop
+notification names the new mode. Use **Ring bindings** on the device map to
+edit each mode's clockwise and counterclockwise actions for the selected profile.
+
 The tablet and pen images come from
 [Huion's HS610 product image](https://www.huion.com/statics/hw/site/img/hs610-head-pic.png).
 
