@@ -13,6 +13,13 @@ internal static class BindingKeys
     public static string Express(int index) => $"express.{index + 1}";
     public static string Pen(int index) => $"pen.{index + 1}";
     public static string Soft(int index) => $"soft.{index + 1}";
+
+    public const string RingZoomClockwise = "ring.zoom.cw";
+    public const string RingZoomCounterClockwise = "ring.zoom.ccw";
+    public const string RingBrushClockwise = "ring.brush.cw";
+    public const string RingBrushCounterClockwise = "ring.brush.ccw";
+    public const string RingScrollClockwise = "ring.scroll.cw";
+    public const string RingScrollCounterClockwise = "ring.scroll.ccw";
 }
 
 internal sealed class FocusInfo : IEquatable<FocusInfo>
@@ -135,6 +142,35 @@ internal sealed class ConfigSnapshot
                 bindings[key] = action;
         }
 
+        SetEffectiveBinding(
+            bindings,
+            BindingKeys.RingZoomClockwise,
+            ResolveBinding(app, Global, BindingKeys.RingZoomClockwise) ?? "Plus");
+        SetEffectiveBinding(
+            bindings,
+            BindingKeys.RingZoomCounterClockwise,
+            ResolveBinding(app, Global, BindingKeys.RingZoomCounterClockwise) ?? "Minus");
+        SetEffectiveBinding(
+            bindings,
+            BindingKeys.RingBrushClockwise,
+            ResolveBinding(app, Global, BindingKeys.RingBrushClockwise) ?? "RightBracket");
+        SetEffectiveBinding(
+            bindings,
+            BindingKeys.RingBrushCounterClockwise,
+            ResolveBinding(app, Global, BindingKeys.RingBrushCounterClockwise) ?? "LeftBracket");
+        SetEffectiveBinding(
+            bindings,
+            BindingKeys.RingScrollClockwise,
+            ResolveBinding(app, Global, BindingKeys.RingScrollClockwise)
+                ?? ResolveBinding(app, Global, "ring.cw")
+                ?? "ScrollUp");
+        SetEffectiveBinding(
+            bindings,
+            BindingKeys.RingScrollCounterClockwise,
+            ResolveBinding(app, Global, BindingKeys.RingScrollCounterClockwise)
+                ?? ResolveBinding(app, Global, "ring.ccw")
+                ?? "ScrollDown");
+
         return new EffectiveSettings(
             Enabled,
             app?.PressKeys ?? Global.PressKeys ?? false,
@@ -247,7 +283,34 @@ internal sealed class ConfigSnapshot
             return TryIndex(key, "pen.", BindingKeys.PenCount);
         if (key.StartsWith("soft.", StringComparison.Ordinal))
             return TryIndex(key, "soft.", BindingKeys.SoftCount);
-        return key is "ring.cw" or "ring.ccw" or "ring.center";
+        return key is "ring.cw"
+            or "ring.ccw"
+            or "ring.center"
+            or BindingKeys.RingZoomClockwise
+            or BindingKeys.RingZoomCounterClockwise
+            or BindingKeys.RingBrushClockwise
+            or BindingKeys.RingBrushCounterClockwise
+            or BindingKeys.RingScrollClockwise
+            or BindingKeys.RingScrollCounterClockwise;
+    }
+
+    private static string? ResolveBinding(
+        SettingsOverride? app,
+        SettingsOverride global,
+        string key)
+    {
+        if (app?.Bindings.TryGetValue(key, out var appValue) == true)
+            return appValue;
+        if (global.Bindings.TryGetValue(key, out var globalValue))
+            return globalValue;
+        return null;
+    }
+
+    private static void SetEffectiveBinding(Dictionary<string, string> bindings, string key, string value)
+    {
+        var existing = bindings.Keys.FirstOrDefault(candidate =>
+            candidate.Equals(key, StringComparison.OrdinalIgnoreCase));
+        bindings[existing ?? key] = value;
     }
 
     private static bool TryIndex(string key, string prefix, int count)

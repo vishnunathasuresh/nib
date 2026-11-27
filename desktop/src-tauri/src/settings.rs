@@ -25,6 +25,12 @@ const DEFAULT_PRESSURE_GAMMA: f64 = 1.0;
 const DEFAULT_SOFT_ZONES_ENABLED: bool = false;
 const DEFAULT_SOFT_ZONE_HEIGHT_PERCENT: f64 = 6.0;
 const DEFAULT_SOFT_ZONE_ARM_PEN_BUTTON: i32 = 1;
+const RING_ZOOM_CW: &str = "ring.zoom.cw";
+const RING_ZOOM_CCW: &str = "ring.zoom.ccw";
+const RING_BRUSH_CW: &str = "ring.brush.cw";
+const RING_BRUSH_CCW: &str = "ring.brush.ccw";
+const RING_SCROLL_CW: &str = "ring.scroll.cw";
+const RING_SCROLL_CCW: &str = "ring.scroll.ccw";
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Settings {
     pub enabled: bool,
@@ -117,6 +123,41 @@ pub fn resolve_profile(settings: &Settings, app_id: Option<&str>) -> EffectivePr
             }
         }
     }
+
+    set_effective_binding(
+        &mut bindings,
+        RING_ZOOM_CW,
+        effective_profile_binding(app, global, RING_ZOOM_CW).unwrap_or("Plus"),
+    );
+    set_effective_binding(
+        &mut bindings,
+        RING_ZOOM_CCW,
+        effective_profile_binding(app, global, RING_ZOOM_CCW).unwrap_or("Minus"),
+    );
+    set_effective_binding(
+        &mut bindings,
+        RING_BRUSH_CW,
+        effective_profile_binding(app, global, RING_BRUSH_CW).unwrap_or("RightBracket"),
+    );
+    set_effective_binding(
+        &mut bindings,
+        RING_BRUSH_CCW,
+        effective_profile_binding(app, global, RING_BRUSH_CCW).unwrap_or("LeftBracket"),
+    );
+    set_effective_binding(
+        &mut bindings,
+        RING_SCROLL_CW,
+        effective_profile_binding(app, global, RING_SCROLL_CW)
+            .or_else(|| effective_profile_binding(app, global, "ring.cw"))
+            .unwrap_or("ScrollUp"),
+    );
+    set_effective_binding(
+        &mut bindings,
+        RING_SCROLL_CCW,
+        effective_profile_binding(app, global, RING_SCROLL_CCW)
+            .or_else(|| effective_profile_binding(app, global, "ring.ccw"))
+            .unwrap_or("ScrollDown"),
+    );
 
     EffectiveProfile {
         press_keys: app
@@ -443,8 +484,30 @@ pub fn effective_binding<'a>(
     app: Option<&'a Profile>,
     control_id: &str,
 ) -> Option<&'a str> {
-    app.and_then(|profile| binding_for(profile, control_id))
-        .or_else(|| binding_for(global, control_id))
+    let binding = effective_profile_binding(app, global, control_id);
+    if binding.is_some() {
+        return binding;
+    }
+
+    if control_id.eq_ignore_ascii_case(RING_ZOOM_CW) {
+        return Some("Plus");
+    }
+    if control_id.eq_ignore_ascii_case(RING_ZOOM_CCW) {
+        return Some("Minus");
+    }
+    if control_id.eq_ignore_ascii_case(RING_BRUSH_CW) {
+        return Some("RightBracket");
+    }
+    if control_id.eq_ignore_ascii_case(RING_BRUSH_CCW) {
+        return Some("LeftBracket");
+    }
+    if control_id.eq_ignore_ascii_case(RING_SCROLL_CW) {
+        return effective_profile_binding(app, global, "ring.cw").or(Some("ScrollUp"));
+    }
+    if control_id.eq_ignore_ascii_case(RING_SCROLL_CCW) {
+        return effective_profile_binding(app, global, "ring.ccw").or(Some("ScrollDown"));
+    }
+    None
 }
 
 fn binding_for<'a>(profile: &'a Profile, control_id: &str) -> Option<&'a str> {
@@ -454,6 +517,26 @@ fn binding_for<'a>(profile: &'a Profile, control_id: &str) -> Option<&'a str> {
             .find(|(key, _)| key.to_lowercase() == control_id.to_lowercase())
             .map(|(_, value)| value.as_str())
     })
+}
+
+fn effective_profile_binding<'a>(
+    app: Option<&'a Profile>,
+    global: &'a Profile,
+    control_id: &str,
+) -> Option<&'a str> {
+    app.and_then(|profile| binding_for(profile, control_id))
+        .or_else(|| binding_for(global, control_id))
+}
+
+fn set_effective_binding(bindings: &mut IndexMap<String, String>, control_id: &str, value: &str) {
+    if let Some((_, stored)) = bindings
+        .iter_mut()
+        .find(|(key, _)| key.eq_ignore_ascii_case(control_id))
+    {
+        *stored = value.to_string();
+    } else {
+        bindings.insert(control_id.to_string(), value.to_string());
+    }
 }
 
 #[allow(dead_code)]
@@ -543,6 +626,26 @@ mod tests {
         assert_eq!(effective.soft_zones.height_percent, 6.0);
         assert_eq!(effective.soft_zones.arm_pen_button, 1);
         assert_eq!(effective.bindings["express.1"], "");
+    }
+
+    #[test]
+    fn ring_bindings_use_factory_defaults_and_legacy_scroll_fallback() {
+        let settings: Settings = serde_json::from_str(
+            r#"{
+              "enabled": true,
+              "global": {"bindings": {"ring.cw": "LegacyUp", "ring.ccw": "LegacyDown"}},
+              "apps": {"Krita": {"bindings": {"ring.scroll.cw": "", "ring.zoom.cw": "AppZoom"}}}
+            }"#,
+        )
+        .unwrap();
+
+        let effective = resolve_profile(&settings, Some("krita"));
+        assert_eq!(effective.bindings[RING_ZOOM_CW], "AppZoom");
+        assert_eq!(effective.bindings[RING_ZOOM_CCW], "Minus");
+        assert_eq!(effective.bindings[RING_BRUSH_CW], "RightBracket");
+        assert_eq!(effective.bindings[RING_BRUSH_CCW], "LeftBracket");
+        assert_eq!(effective.bindings[RING_SCROLL_CW], "");
+        assert_eq!(effective.bindings[RING_SCROLL_CCW], "LegacyDown");
     }
 
     #[test]

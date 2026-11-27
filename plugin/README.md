@@ -38,6 +38,12 @@ valid snapshot; the initial snapshot is disabled. A minimal configuration is:
     "bindings": {
       "express.1": "Control+Z",
       "pen.1": "Escape",
+      "ring.zoom.cw": "Plus",
+      "ring.zoom.ccw": "Minus",
+      "ring.brush.cw": "RightBracket",
+      "ring.brush.ccw": "LeftBracket",
+      "ring.scroll.cw": "ScrollUp",
+      "ring.scroll.ccw": "ScrollDown",
       "ring.cw": "ScrollUp",
       "ring.ccw": "ScrollDown",
       "ring.center": "Space",
@@ -53,9 +59,18 @@ valid snapshot; the initial snapshot is disabled. A minimal configuration is:
 App keys are exact Hyprland `class`/`initialClass` values compared
 case-insensitively. The current class wins if both it and the initial class have
 entries. App overrides inherit every missing group, gamma, and individual
-binding from `global`; an empty action is deliberately unassigned. The filter
-tracks focus with Hyprland's Unix event/command sockets and never runs a process
-per tablet report.
+binding from `global`; an empty action is deliberately unassigned. New ring
+bindings inherit from an app, then global settings. The two scroll bindings
+additionally fall back to the effective legacy `ring.cw`/`ring.ccw` binding
+before using their factory defaults. `ring.center` remains accepted for
+compatibility but is not invoked while custom touch-ring control is active.
+
+With remapping enabled and the effective `touchRing` group enabled, the center
+press cycles Canvas Zoom, Brush Size, and Page Scroll. It starts at Canvas Zoom,
+changes only on a center rising edge, and reports the selected mode through the
+user-session `notify-send` command. The mode is retained across focus and
+configuration reloads. The filter tracks focus with Hyprland's Unix
+event/command sockets and never runs a process per tablet report.
 
 Actions are OTD keyboard names or `+` chords, `MouseLeft`, `MouseMiddle`,
 `MouseRight`, `ScrollUp`, `ScrollDown`, or an empty string. Invalid non-empty
