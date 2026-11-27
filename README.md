@@ -25,6 +25,18 @@ includes the pressure curve. App profiles inherit individual settings from
 The tablet and pen images come from
 [Huion's HS610 product image](https://www.huion.com/statics/hw/site/img/hs610-head-pic.png).
 
+### OpenTabletDriver plugins
+
+The desktop app's **Plugins** tab lists installed packages, filters for the
+Huion HS610, and tools that run across the driver. **Install ZIP** opens a
+local archive using OpenTabletDriver's installer. Use a plugin release that
+supports your OpenTabletDriver version.
+
+Filter and tool switches are drafts until you click **Apply to OpenTabletDriver**.
+Apply saves the driver's current settings as defaults. Profile edits use the
+separate **Save** icon beside the tabs. For HS610 remapping, enable the
+**HS610 Controls** filter and turn on **Remapping**.
+
 ## Install
 
 Build with the .NET 10 SDK. Package only the filter DLL:

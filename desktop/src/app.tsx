@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs"
-import { Check, CircleAlert, Cpu, Grid2X2, LoaderCircle, PenTool, RotateCcw, Save, Tablet, Usb } from "lucide-react"
+import { Check, CircleAlert, Cpu, Grid2X2, LoaderCircle, PenTool, Puzzle, RotateCcw, Save, Tablet, Usb } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip"
 import { Toast, ToastRegion, ToastTitle, createToaster } from "@ui-sdk/react/toast"
 import { useShortcut } from "@ui-sdk/react/shortcuts"
@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Action, Choice, Confirm, Toggle } from "@/components/primitives"
 import { ProfileSidebar } from "@/components/profiles"
 import { DeviceMap, SoftKeys } from "@/components/device-map"
+import { DriverPlugins } from "@/components/driver-plugins"
 import { GroupControl, PressureEditor, SoftZoneEditor } from "@/components/inspectors"
 import { type Control, type View } from "@/lib/controls"
 import {
@@ -21,13 +22,14 @@ const views = [
   { id: "pen", label: "Pen", icon: PenTool, heading: "Pressure curve", description: "Adjust how much output the pen gives at light and heavy pressure." },
   { id: "soft", label: "Soft keys", icon: Grid2X2, heading: "Printed keys", description: "Choose a number to assign an action to that spot on the strip." },
 ] as const
+type WorkspaceView = View | "plugins"
 
 export function App({ api, preview = false }: { api: SettingsApi; preview?: boolean }) {
   const [saved, setSaved] = useState<SettingsVersion | null>(null)
   const [draft, setDraft] = useState<Settings | null>(null)
   const [status, setStatus] = useState<DeviceStatus | null>(null)
   const [statusError, setStatusError] = useState(false)
-  const [view, setView] = useState<View>("tablet")
+  const [view, setView] = useState<WorkspaceView>("tablet")
   const [profileId, setProfile] = useState<string | null>(null)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
@@ -158,6 +160,39 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
       onChange={value => edit(current => setField(current, profile, group, value))} />
   }
 
+  const profileFeedback = <>
+    {error && <Alert variant="destructive" className="feedback">
+      <CircleAlert /><AlertTitle>Settings could not be saved</AlertTitle>
+      <AlertDescription>{error} Your draft is still available.</AlertDescription>
+    </Alert>}
+    {notice && <Alert className="feedback" role="status"><AlertDescription>{notice}</AlertDescription></Alert>}
+    {latest && merged && <Alert className="feedback conflict-panel">
+      <CircleAlert /><AlertTitle>Settings changed on disk</AlertTitle>
+      <AlertDescription>Choose which value to keep for each conflict. Your other edits are preserved.</AlertDescription>
+      <div className="conflicts">
+        {conflicts.map(conflict => {
+          const key = JSON.stringify(conflict.path)
+          const format = (value: unknown) => value === undefined ? "Removed" : JSON.stringify(value)
+          return <div className="conflict-field" key={key}>
+            <span className="conflict-path">{conflict.path.join(" / ")}</span>
+            <Choice label={`Resolve ${conflict.path.join(" / ")}`} value={choices.get(key) ?? null}
+              placeholder="Choose which to keep" options={[
+                { value: "draft", label: `Draft · ${format(conflict.draft)}` },
+                { value: "latest", label: `On disk · ${format(conflict.latest)}` },
+              ]} onChange={next => setChoices(current => new Map(current).set(key, next as "draft" | "latest"))} />
+          </div>
+        })}
+        <Action disabled={merged.conflicts.length > 0} onClick={() => {
+          setDraft(merged.settings)
+          setSaved(latest)
+          setLatest(null)
+          setNotice(equalSettings(merged.settings, latest.settings) ? "Using the latest saved settings."
+            : "Conflicts resolved. Review and save your draft.")
+        }}>Apply choices to draft</Action>
+      </div>
+    </Alert>}
+  </>
+
   return <div className="app-shell">
     <header className="top-bar">
       <div className="brand">
@@ -175,35 +210,31 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
           disabled={!draft || busy || Boolean(latest)} onChange={enabled => edit(value => ({ ...value, enabled }))} />
       </div>
     </header>
-    {!draft ? <main className="loading-shell">
-      {error ? <Alert variant="destructive"><CircleAlert /><AlertTitle>Settings unavailable</AlertTitle>
-        <AlertDescription>{error}</AlertDescription>
-        <Action variant="outline" onClick={load}>Try again</Action>
-      </Alert> : <p role="status">Loading tablet settings…</p>}
-    </main> : <>
+    <>
       <div className="workspace">
-        <ProfileSidebar settings={draft} profile={profile} onSelect={setProfile}
+        {draft && <ProfileSidebar settings={draft} profile={profile} onSelect={setProfile}
           disabled={busy || Boolean(latest)} runningApps={status?.runningApps ?? []}
           onAdd={id => {
             edit(value => appKey(value, id) === undefined ? updateProfile(value, id, () => ({})) : value)
             setProfile(id)
           }}
-          onRemove={() => { if (profile !== null) { edit(value => removeApp(value, profile)); setProfile(null) } }} />
+          onRemove={() => { if (profile !== null) { edit(value => removeApp(value, profile)); setProfile(null) } }} />}
         <main className="main-content">
-          <Tabs value={view} onValueChange={next => { if (next) setView(next as View) }}>
+          <Tabs value={view} onValueChange={next => { if (next) setView(next as WorkspaceView) }}>
             <div className="view-toolbar">
               <TabsList className="view-tabs" aria-label="Device controls">
                 {views.map(({ id, label, icon: Icon }) => <TabsTab key={id} value={id}><Icon aria-hidden="true" />{label}</TabsTab>)}
+                <TabsTab value="plugins"><Puzzle aria-hidden="true" />Plugins</TabsTab>
               </TabsList>
-              <div className="save-actions">
-                <span className="draft-status" role="status">{busy ? "Saving…" : dirty ? "Unsaved changes" : ""}</span>
+              {draft && <div className="save-actions">
+                <span className="draft-status" role="status">{busy ? "Saving…" : dirty ? "Unsaved profile edits" : ""}</span>
                 <Tooltip>
                   <Confirm disabled={!dirty || busy} trigger={<TooltipTrigger
                     render={<Action variant="ghost" size="icon" aria-label="Discard" aria-disabled={!dirty || busy || undefined} />}>
                     <RotateCcw />
                   </TooltipTrigger>} title="Discard this draft?" description="Restore the saved settings and remove the unsaved changes."
                     confirm="Discard changes" onConfirm={discard} />
-                  <TooltipContent className="toolbar-tooltip" side="bottom">Discard unsaved changes</TooltipContent>
+                  <TooltipContent className="toolbar-tooltip" side="bottom">Discard profile edits</TooltipContent>
                 </Tooltip>
                 <Tooltip>
                   <TooltipTrigger render={<Action variant={canSave || busy ? "default" : "outline"} size="icon"
@@ -211,48 +242,24 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
                     onClick={save} />}>
                     {busy ? <LoaderCircle className="saving-icon" /> : <Save />}
                   </TooltipTrigger>
-                  <TooltipContent className="toolbar-tooltip" side="bottom">Save changes <kbd>Ctrl+S</kbd></TooltipContent>
+                  <TooltipContent className="toolbar-tooltip" side="bottom">Save profile changes <kbd>Ctrl+S</kbd></TooltipContent>
                 </Tooltip>
-              </div>
+              </div>}
             </div>
             {views.map(spec => <TabsPanel key={spec.id} value={spec.id}>
-              {spec.id === view && <div className="view-content">
+              {spec.id === view && (!draft ? <div className="loading-shell">
+                {error ? <Alert variant="destructive"><CircleAlert /><AlertTitle>Settings unavailable</AlertTitle>
+                  <AlertDescription>{error}</AlertDescription>
+                  <Action variant="outline" onClick={load}>Try again</Action>
+                </Alert> : <p role="status">Loading tablet settings…</p>}
+              </div> : <div className="view-content">
                 <header className="page-heading">
                   <div><h1>{spec.heading}</h1><p>{spec.description}</p></div>
                   {view !== "pen" && <fieldset className="group-bar" disabled={locked} aria-label="Control groups">
                     {view === "tablet" ? <>{groupControl("pressKeys", draft)}{groupControl("touchRing", draft)}</> : groupControl("softKeys", draft)}
                   </fieldset>}
                 </header>
-                {error && <Alert variant="destructive" className="feedback">
-                  <CircleAlert /><AlertTitle>Settings could not be saved</AlertTitle>
-                  <AlertDescription>{error} Your draft is still available.</AlertDescription>
-                </Alert>}
-                {notice && <Alert className="feedback" role="status"><AlertDescription>{notice}</AlertDescription></Alert>}
-                {latest && merged && <Alert className="feedback conflict-panel">
-                  <CircleAlert /><AlertTitle>Settings changed on disk</AlertTitle>
-                  <AlertDescription>Choose which value to keep for each conflict. Your other edits are preserved.</AlertDescription>
-                  <div className="conflicts">
-                    {conflicts.map(conflict => {
-                      const key = JSON.stringify(conflict.path)
-                      const format = (value: unknown) => value === undefined ? "Removed" : JSON.stringify(value)
-                      return <div className="conflict-field" key={key}>
-                        <span className="conflict-path">{conflict.path.join(" / ")}</span>
-                        <Choice label={`Resolve ${conflict.path.join(" / ")}`} value={choices.get(key) ?? null}
-                          placeholder="Choose which to keep" options={[
-                            { value: "draft", label: `Draft · ${format(conflict.draft)}` },
-                            { value: "latest", label: `On disk · ${format(conflict.latest)}` },
-                          ]} onChange={next => setChoices(current => new Map(current).set(key, next as "draft" | "latest"))} />
-                      </div>
-                    })}
-                    <Action disabled={merged.conflicts.length > 0} onClick={() => {
-                      setDraft(merged.settings)
-                      setSaved(latest)
-                      setLatest(null)
-                      setNotice(equalSettings(merged.settings, latest.settings) ? "Using the latest saved settings."
-                        : "Conflicts resolved. Review and save your draft.")
-                    }}>Apply choices to draft</Action>
-                  </div>
-                </Alert>}
+                {profileFeedback}
                 {view === "tablet" && <DeviceMap view={view} settings={draft} profile={profile} disabled={locked} onChange={changeBinding} />}
                 {view === "pen" && <div className="pen-workspace">
                   <fieldset disabled={locked} aria-label="Pressure controls">
@@ -279,14 +286,20 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
                     </fieldset>
                   </div>
                 </>}
-              </div>}
+              </div>)}
             </TabsPanel>)}
+            <TabsPanel value="plugins" keepMounted>
+              <div className="view-content">
+                {view === "plugins" && draft && profileFeedback}
+                <DriverPlugins api={api} active={view === "plugins"} />
+              </div>
+            </TabsPanel>
           </Tabs>
         </main>
       </div>
       <ToastRegion toaster={toast} className="toast-region">
         {() => <Toast className="save-toast"><Check size={16} aria-hidden="true" /><ToastTitle /></Toast>}
       </ToastRegion>
-    </>}
+    </>
   </div>
 }

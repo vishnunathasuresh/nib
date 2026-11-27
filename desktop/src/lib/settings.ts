@@ -1,3 +1,5 @@
+import type { DriverPluginsApi } from "./driver-plugins"
+
 export type Group = "pressKeys" | "touchRing" | "softKeys"
 export type ProfileField = Group | "pressureGamma"
 
@@ -35,7 +37,7 @@ export interface DeviceStatus {
   runningApps: string[]
 }
 
-export interface SettingsApi {
+export interface SettingsApi extends DriverPluginsApi {
   load(): Promise<SettingsVersion>
   save(settings: Settings, revision: string): Promise<SettingsVersion>
   status(): Promise<DeviceStatus>
