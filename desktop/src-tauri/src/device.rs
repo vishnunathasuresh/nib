@@ -1,6 +1,8 @@
 use std::{
     collections::HashMap,
+    fs,
     io::{self, Read},
+    path::Path,
     process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
@@ -11,6 +13,10 @@ use serde_json::Value;
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(900);
 const MAX_PROBE_READ_BYTES: u64 = 512 * 1024;
+const USB_SYSFS_ROOT: &str = "/sys/bus/usb/devices";
+const HUION_VENDOR_ID: u16 = 0x256c;
+const HS610_PRODUCT_IDS: [u16; 2] = [0x0064, 0x006d];
+const HS610_PRODUCT_NAME: &str = "Huion Tablet_HS610";
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct DeviceStatus {
@@ -22,17 +28,11 @@ pub struct DeviceStatus {
 }
 
 pub fn probe_status() -> DeviceStatus {
-    let diagnostics = run_fixed("otd", &["getdiagnostics"]);
     let filters = run_fixed("otd", &["getfilters", "Huion HS610"]);
     let clients = run_fixed("hyprctl", &["-j", "clients"]);
 
     DeviceStatus {
-        // HID presence is physical connectivity. It is intentionally independent
-        // from daemon/filter state, so a loaded filter does not imply a tablet is
-        // currently connected.
-        connected: diagnostics
-            .as_ref()
-            .is_some_and(|probe| probe.success() && diagnostics_has_hs610(&probe.stdout)),
+        connected: connected_from_sysfs(Path::new(USB_SYSFS_ROOT)),
         filter_loaded: filters.as_ref().is_some_and(|probe| {
             probe.success()
                 && String::from_utf8_lossy(&probe.stdout)
@@ -110,25 +110,43 @@ fn read_limited<R: Read>(reader: R) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn diagnostics_has_hs610(bytes: &[u8]) -> bool {
-    let Ok(root) = serde_json::from_slice::<Value>(bytes) else {
+fn connected_from_sysfs(root: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(root) else {
         return false;
     };
-    let Some(devices) = root.get("HID Devices").and_then(Value::as_array) else {
+
+    entries
+        .flatten()
+        .any(|entry| usb_device_is_hs610(&entry.path()))
+}
+
+fn usb_device_is_hs610(path: &Path) -> bool {
+    let Some(vendor) = read_hex_sysfs_value(&path.join("idVendor")) else {
         return false;
     };
-    devices.iter().any(|device| {
-        let vendor = device.get("VendorID").and_then(Value::as_u64);
-        let product = device.get("ProductID").and_then(Value::as_u64);
-        let names = ["ProductName", "FriendlyName", "Manufacturer"];
-        let name_match = names.iter().any(|field| {
-            device
-                .get(*field)
-                .and_then(Value::as_str)
-                .is_some_and(|value| value.to_ascii_lowercase().contains("hs610"))
-        });
-        (vendor == Some(9580) && product == Some(100)) || name_match
-    })
+    let Some(product) = read_hex_sysfs_value(&path.join("idProduct")) else {
+        return false;
+    };
+    if vendor != HUION_VENDOR_ID || !HS610_PRODUCT_IDS.contains(&product) {
+        return false;
+    }
+
+    // VID/PID pairs are shared by multiple Huion models. Require the exact USB
+    // product descriptor before reporting an HS610, including for the official
+    // alternate PID 006d. Missing or ambiguous descriptors are intentionally not
+    // treated as a positive match.
+    read_sysfs_value(&path.join("product"))
+        .is_some_and(|name| name.eq_ignore_ascii_case(HS610_PRODUCT_NAME))
+}
+
+fn read_hex_sysfs_value(path: &Path) -> Option<u16> {
+    u16::from_str_radix(read_sysfs_value(path)?.trim().trim_start_matches("0x"), 16).ok()
+}
+
+fn read_sysfs_value(path: &Path) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|value| value.trim().to_string())
 }
 
 fn running_apps(bytes: &[u8]) -> Vec<String> {
@@ -165,10 +183,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn physical_hid_and_filter_status_are_independent() {
-        let diagnostics = br#"{"HID Devices":[{"VendorID":9580,"ProductID":100,"ProductName":"Huion Tablet_HS610"}]}"#;
-        assert!(diagnostics_has_hs610(diagnostics));
-        assert!(!diagnostics_has_hs610(br#"{"HID Devices":[]}"#));
+    fn direct_sysfs_probe_accepts_exact_hs610_descriptors_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let device = directory.path().join("7-1");
+        std::fs::create_dir(&device).unwrap();
+        std::fs::write(device.join("idVendor"), "256c\n").unwrap();
+        std::fs::write(device.join("idProduct"), "0064\n").unwrap();
+        std::fs::write(device.join("product"), "Huion Tablet_HS610\n").unwrap();
+
+        assert!(connected_from_sysfs(directory.path()));
+    }
+
+    #[test]
+    fn direct_sysfs_probe_accepts_official_alternate_pid_with_exact_product() {
+        let directory = tempfile::tempdir().unwrap();
+        let device = directory.path().join("7-1");
+        std::fs::create_dir(&device).unwrap();
+        std::fs::write(device.join("idVendor"), "256C").unwrap();
+        std::fs::write(device.join("idProduct"), "006D").unwrap();
+        std::fs::write(device.join("product"), "Huion Tablet_HS610").unwrap();
+
+        assert!(connected_from_sysfs(directory.path()));
+    }
+
+    #[test]
+    fn direct_sysfs_probe_rejects_shared_ids_without_exact_model_evidence() {
+        let directory = tempfile::tempdir().unwrap();
+        let device = directory.path().join("7-1");
+        std::fs::create_dir(&device).unwrap();
+        std::fs::write(device.join("idVendor"), "256c").unwrap();
+        std::fs::write(device.join("idProduct"), "0064").unwrap();
+        std::fs::write(device.join("product"), "Huion Tablet_1060").unwrap();
+
+        assert!(!connected_from_sysfs(directory.path()));
+        assert!(!connected_from_sysfs(&directory.path().join("detached")));
+    }
+
+    #[test]
+    fn direct_sysfs_probe_is_daemon_independent() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(!connected_from_sysfs(directory.path()));
     }
 
     #[test]
