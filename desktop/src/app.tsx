@@ -1,22 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs"
-import { Activity, Check, CircleAlert, Cpu, Grid2X2, Layers, PenTool, RotateCcw, Save, Tablet, Usb } from "lucide-react"
+import { Check, CircleAlert, Cpu, Grid2X2, LoaderCircle, PenTool, RotateCcw, Save, Tablet, Usb } from "lucide-react"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip"
+import { Toast, ToastRegion, ToastTitle, createToaster } from "@ui-sdk/react/toast"
+import { useShortcut } from "@ui-sdk/react/shortcuts"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Action, Choice, Confirm, Toggle } from "@/components/primitives"
 import { ProfileSidebar } from "@/components/profiles"
-import { DeviceMap } from "@/components/device-map"
-import { BindingEditor, GroupControl, PressureEditor, SoftZoneEditor } from "@/components/inspectors"
-import { express, pen, soft, type Control, type View } from "@/lib/controls"
+import { DeviceMap, SoftKeys } from "@/components/device-map"
+import { GroupControl, PressureEditor, SoftZoneEditor } from "@/components/inspectors"
+import { type Control, type View } from "@/lib/controls"
 import {
   appKey, effectiveField, equalSettings, errorMessage, mergeSettings, profileFor, removeApp, setBinding, setField, updateProfile,
   type DeviceStatus, type Group, type Settings, type SettingsApi, type SettingsVersion,
 } from "@/lib/settings"
 
 const views = [
-  { id: "tablet", label: "Device map", icon: Tablet, name: "Huion HS610", detail: "12 press keys · Touch ring", groups: ["pressKeys", "touchRing"] },
-  { id: "pen", label: "Pen", icon: PenTool, name: "Huion PW100", detail: "2 pen buttons · Pressure curve", groups: ["pressKeys"] },
-  { id: "soft", label: "Soft keys", icon: Grid2X2, name: "Soft-key strip", detail: "16 printed positions · Pen-zone fallback", groups: ["softKeys"] },
+  { id: "tablet", label: "Device map", icon: Tablet, heading: "Huion HS610", description: "Choose a control to edit. Tab to it, then press Enter." },
+  { id: "pen", label: "Pen", icon: PenTool, heading: "Pressure curve", description: "Adjust how much output the pen gives at light and heavy pressure." },
+  { id: "soft", label: "Soft keys", icon: Grid2X2, heading: "Printed keys", description: "Choose a number to assign an action to that spot on the strip." },
 ] as const
 
 export function App({ api, preview = false }: { api: SettingsApi; preview?: boolean }) {
@@ -25,16 +28,23 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
   const [status, setStatus] = useState<DeviceStatus | null>(null)
   const [statusError, setStatusError] = useState(false)
   const [view, setView] = useState<View>("tablet")
-  const [selection, setSelection] = useState<Record<View, Control>>({ tablet: express[0], pen: pen[0], soft: soft[0] })
   const [profileId, setProfile] = useState<string | null>(null)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
+  const [toast] = useState(() => createToaster({ duration: 2800 }))
   const [latest, setLatest] = useState<SettingsVersion | null>(null)
   const [choices, setChoices] = useState<Map<string, "draft" | "latest">>(new Map())
   const running = useRef(false)
   const profile = profileId !== null && draft ? appKey(draft, profileId) ?? null : null
   const dirty = Boolean(saved && draft && !equalSettings(saved.settings, draft))
+  const locked = busy || Boolean(latest)
+  const canSave = dirty && !locked
+  useShortcut("ctrl+s", () => { void save() }, {
+    description: "Save changes",
+    when: () => !document.activeElement?.matches("[data-listening]"),
+  })
+  useEffect(() => () => { toast.dismiss() }, [toast])
 
   function adopt(version: SettingsVersion) {
     setSaved(version)
@@ -78,6 +88,7 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
   function edit(update: (value: Settings) => Settings) {
     if (running.current || latest) return
     setDraft(value => value && update(value))
+    toast.dismiss()
     setNotice("")
   }
 
@@ -107,7 +118,8 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
     setNotice("")
     try {
       adopt(await api.save(draft, saved.revision))
-      setNotice("Changes saved")
+      toast.dismiss()
+      toast("Changes saved")
     } catch (cause) {
       const message = errorMessage(cause)
       setError(message)
@@ -127,21 +139,29 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
     adopt(latest ?? saved)
     setLatest(null)
     setError("")
-    setNotice("Draft discarded")
+    setNotice("")
   }
 
   const merged = latest && draft && saved ? mergeSettings(saved.settings, draft, latest.settings, choices) : null
   const conflicts = latest && draft && saved ? mergeSettings(saved.settings, draft, latest.settings).conflicts : []
-  const selected = selection[view]
   const connection = status ? status.connected ? "Tablet connected" : "Tablet disconnected"
     : statusError ? "Tablet status unavailable" : "Checking tablet"
   const filter = status ? status.filterLoaded ? "Filter loaded" : "Filter unloaded"
     : statusError ? "Filter status unavailable" : "Checking filter"
 
+  function changeBinding(control: Control, value: string | undefined) {
+    edit(settings => setBinding(settings, profile, control.id, value))
+  }
+
+  function groupControl(group: Group, settings: Settings) {
+    return <GroupControl group={group} settings={settings} profile={profile}
+      onChange={value => edit(current => setField(current, profile, group, value))} />
+  }
+
   return <div className="app-shell">
     <header className="top-bar">
       <div className="brand">
-        <span className="brand-mark"><Layers size={21} strokeWidth={1.7} /></span>
+        <Tablet className="brand-mark" size={20} strokeWidth={1.8} aria-hidden="true" />
         <span>HS610 <strong>Controls</strong></span>
         {preview && <Badge variant="outline">Preview</Badge>}
       </div>
@@ -171,19 +191,43 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
           onRemove={() => { if (profile !== null) { edit(value => removeApp(value, profile)); setProfile(null) } }} />
         <main className="main-content">
           <Tabs value={view} onValueChange={next => { if (next) setView(next as View) }}>
-            <TabsList className="view-tabs" aria-label="Device controls">
-              {views.map(({ id, label, icon: Icon }) => <TabsTab key={id} value={id}><Icon />{label}</TabsTab>)}
-            </TabsList>
+            <div className="view-toolbar">
+              <TabsList className="view-tabs" aria-label="Device controls">
+                {views.map(({ id, label, icon: Icon }) => <TabsTab key={id} value={id}><Icon aria-hidden="true" />{label}</TabsTab>)}
+              </TabsList>
+              <div className="save-actions">
+                <span className="draft-status" role="status">{busy ? "Saving…" : dirty ? "Unsaved changes" : ""}</span>
+                <Tooltip>
+                  <Confirm disabled={!dirty || busy} trigger={<TooltipTrigger
+                    render={<Action variant="ghost" size="icon" aria-label="Discard" aria-disabled={!dirty || busy || undefined} />}>
+                    <RotateCcw />
+                  </TooltipTrigger>} title="Discard this draft?" description="Restore the saved settings and remove the unsaved changes."
+                    confirm="Discard changes" onConfirm={discard} />
+                  <TooltipContent className="toolbar-tooltip" side="bottom">Discard unsaved changes</TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger render={<Action variant={canSave || busy ? "default" : "outline"} size="icon"
+                    aria-label={busy ? "Saving changes" : "Save changes"} aria-busy={busy || undefined} aria-disabled={!canSave || undefined} aria-keyshortcuts="Control+S"
+                    onClick={save} />}>
+                    {busy ? <LoaderCircle className="saving-icon" /> : <Save />}
+                  </TooltipTrigger>
+                  <TooltipContent className="toolbar-tooltip" side="bottom">Save changes <kbd>Ctrl+S</kbd></TooltipContent>
+                </Tooltip>
+              </div>
+            </div>
             {views.map(spec => <TabsPanel key={spec.id} value={spec.id}>
               {spec.id === view && <div className="view-content">
                 <header className="page-heading">
-                  <div><h1>{spec.name}</h1><p>{spec.detail}</p></div>
-                  <Badge variant="outline" className="scope-badge"><Layers size={14} />{profile ?? "All apps"}</Badge>
+                  <div><h1>{spec.heading}</h1><p>{spec.description}</p></div>
+                  {view !== "pen" && <fieldset className="group-bar" disabled={locked} aria-label="Control groups">
+                    {view === "tablet" ? <>{groupControl("pressKeys", draft)}{groupControl("touchRing", draft)}</> : groupControl("softKeys", draft)}
+                  </fieldset>}
                 </header>
                 {error && <Alert variant="destructive" className="feedback">
                   <CircleAlert /><AlertTitle>Settings could not be saved</AlertTitle>
                   <AlertDescription>{error} Your draft is still available.</AlertDescription>
                 </Alert>}
+                {notice && <Alert className="feedback" role="status"><AlertDescription>{notice}</AlertDescription></Alert>}
                 {latest && merged && <Alert className="feedback conflict-panel">
                   <CircleAlert /><AlertTitle>Settings changed on disk</AlertTitle>
                   <AlertDescription>Choose which value to keep for each conflict. Your other edits are preserved.</AlertDescription>
@@ -209,45 +253,40 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
                     }}>Apply choices to draft</Action>
                   </div>
                 </Alert>}
-                <div className="editor-layout" data-view={view}>
-                  <div className="map-frame">
-                    <DeviceMap view={view} settings={draft} profile={profile} selected={selected}
-                      onSelect={control => setSelection(previous => ({ ...previous, [view]: control }))} />
-                    <fieldset className="group-bar" disabled={busy || Boolean(latest)} aria-label="Control groups">
-                      {spec.groups.map((group: Group) => <GroupControl key={group} group={group} settings={draft} profile={profile}
-                        onChange={value => edit(settings => setField(settings, profile, group, value))} />)}
+                {view === "tablet" && <DeviceMap view={view} settings={draft} profile={profile} disabled={locked} onChange={changeBinding} />}
+                {view === "pen" && <div className="pen-workspace">
+                  <fieldset disabled={locked} aria-label="Pressure controls">
+                    <PressureEditor value={effectiveField(draft, profile, "pressureGamma")}
+                      inherited={profile !== null && profileFor(draft, profile).pressureGamma === undefined}
+                      profile={profile} onChange={value => edit(settings => setField(settings, profile, "pressureGamma", value))} />
+                  </fieldset>
+                  <section className="pen-buttons">
+                    <h2>Pen buttons</h2>
+                    <DeviceMap view={view} settings={draft} profile={profile} disabled={locked} onChange={changeBinding} />
+                    <fieldset className="group-bar" disabled={locked} aria-label="Control groups">
+                      {groupControl("pressKeys", draft)}
+                    </fieldset>
+                  </section>
+                </div>}
+                {view === "soft" && <>
+                  <SoftKeys settings={draft} profile={profile} disabled={locked} onChange={changeBinding} />
+                  <div className="soft-workspace">
+                    <DeviceMap view={view} settings={draft} profile={profile} disabled={locked} onChange={changeBinding} />
+                    <fieldset disabled={locked} aria-label="Pen zone calibration">
+                      <SoftZoneEditor zones={draft.global?.softZones} onChange={patch => edit(settings => ({
+                        ...settings, global: { ...settings.global, softZones: { ...settings.global?.softZones, ...patch } },
+                      }))} />
                     </fieldset>
                   </div>
-                  <fieldset className="inspector" aria-label="Binding inspector" disabled={busy || Boolean(latest)}>
-                    <BindingEditor key={`${profile ?? ""}/${selected.id}`} control={selected} settings={draft} profile={profile}
-                      onChange={value => edit(settings => setBinding(settings, profile, selected.id, value))} />
-                    {view === "pen" && <PressureEditor value={effectiveField(draft, profile, "pressureGamma")}
-                      inherited={profile !== null && profileFor(draft, profile).pressureGamma === undefined}
-                      profile={profile} onChange={value => edit(settings => setField(settings, profile, "pressureGamma", value))} />}
-                    {view === "soft" && <SoftZoneEditor zones={draft.global?.softZones}
-                      onChange={patch => edit(settings => ({
-                        ...settings, global: { ...settings.global, softZones: { ...settings.global?.softZones, ...patch } },
-                      }))} />}
-                  </fieldset>
-                </div>
+                </>}
               </div>}
             </TabsPanel>)}
           </Tabs>
         </main>
       </div>
-      <footer className="save-bar">
-        <div className="draft-status" aria-live="polite">
-          {dirty ? <Activity /> : <Check />}
-          <span>{busy ? "Saving…" : latest ? "Resolve conflicts before saving" : notice || (dirty ? "Unsaved changes" : "Settings saved")}</span>
-        </div>
-        <div className="save-actions">
-          <Confirm trigger={<Action variant="ghost" size="lg" disabled={!dirty || busy}>
-            <RotateCcw data-icon="inline-start" /> Discard
-          </Action>} title="Discard this draft?" description="Restore the saved settings and remove the unsaved changes."
-            confirm="Discard changes" onConfirm={discard} />
-          <Action size="lg" disabled={!dirty || busy || Boolean(latest)} onClick={save}><Save data-icon="inline-start" /> Save changes</Action>
-        </div>
-      </footer>
+      <ToastRegion toaster={toast} className="toast-region">
+        {() => <Toast className="save-toast"><Check size={16} aria-hidden="true" /><ToastTitle /></Toast>}
+      </ToastRegion>
     </>}
   </div>
 }

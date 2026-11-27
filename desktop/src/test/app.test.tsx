@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createAgent } from "@ui-sdk/react/agent"
 import { expect, test, vi } from "vitest"
@@ -13,7 +13,7 @@ test("the device map exposes named controls to the ui-sdk agent, including the m
   const entries = agent.snapshot().filter(entry => !entry.offPage && entry.component !== "more")
   expect(entries.every(entry => entry.label)).toBe(true)
   expect(entries.map(entry => entry.label)).toEqual(expect.arrayContaining([
-    "Enable remapping", "Device controls", "Press keys", "Touch ring", "Record shortcut", "Mouse or scroll action",
+    "Enable remapping", "Device controls", "Press keys", "Touch ring",
     "Edit Press key 12", "Edit Center press", "Edit Clockwise", "Edit Counterclockwise",
   ]))
   const remapping = entries.find(entry => entry.label === "Enable remapping")!
@@ -34,18 +34,28 @@ test("keyboard switch and tab navigation, shortcut capture, profile add/remove, 
     await user.keyboard(" ")
     expect(control.getAttribute("aria-checked")).toBe("false")
   }
-  const record = screen.getByRole("button", { name: "Record shortcut" })
-  await user.click(record)
+  await user.click(screen.getByRole("button", { name: "Edit Press key 1" }))
   await user.keyboard("{Control>}{Shift>}z{/Shift}{/Control}")
-  expect(screen.getByText("Shift", { selector: "kbd" })).toBeTruthy()
+  expect(screen.getAllByRole("button", { name: "Edit Press key 1 · Ctrl+Shift+Z" })).not.toHaveLength(0)
   const tabletTab = screen.getByRole("tab", { name: "Device map" })
   tabletTab.focus()
   await user.keyboard("{ArrowRight}{Enter}")
-  expect(screen.getByRole("heading", { name: "Huion PW100" })).toBeTruthy()
+  expect(screen.getByRole("heading", { name: "Pressure curve" })).toBeTruthy()
   const pressure = screen.getByRole("slider", { name: "Pressure gamma" })
   pressure.focus()
   await user.keyboard("{ArrowRight}")
   expect((pressure as HTMLInputElement).value).toBe("1.05")
+  await user.click(screen.getByRole("button", { name: "Edit Pen button 1 · Right click" }))
+  await user.tab()
+  expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Mouse or scroll action" }))
+  await user.tab()
+  await user.keyboard("{Enter}")
+  const manualKeys = screen.getByRole("textbox", { name: "OTD key names" })
+  await user.type(manualKeys, "Control++F13{Enter}")
+  expect(screen.getByText("Use OTD key names joined by +.")).toBeTruthy()
+  await user.clear(manualKeys)
+  await user.type(manualKeys, "Control+F13{Enter}")
+  expect(screen.getByRole("button", { name: "Edit Pen button 1 · Ctrl+F13" })).toBeTruthy()
   await user.click(screen.getByRole("tab", { name: "Soft keys" }))
   const zone = screen.getByRole("switch", { name: "Enable pen zones" })
   zone.focus()
@@ -82,6 +92,7 @@ test("one stale save keeps the draft and retries against the latest revision aft
   const save = vi.spyOn(api, "save")
   render(<App api={api} />)
   await screen.findByRole("heading", { name: "Huion HS610" })
+  await user.click(screen.getByRole("button", { name: "Edit Press key 1" }))
   await user.click(screen.getByRole("button", { name: "Clear" }))
   const initial = await api.load()
   initial.settings.global!.bindings!["express.1"] = "B"
@@ -98,7 +109,7 @@ test("one stale save keeps the draft and retries against the latest revision aft
   await user.click(screen.getByRole("button", { name: "Apply choices to draft" }))
   expect(save).toHaveBeenCalledTimes(2)
   expect(screen.queryByText("Settings changed on disk")).toBeNull()
-  expect(screen.getByRole("button", { name: "Save changes" }).hasAttribute("disabled")).toBe(false)
+  expect(screen.getByRole("button", { name: "Save changes" }).getAttribute("aria-disabled")).not.toBe("true")
   await user.click(screen.getByRole("button", { name: "Save changes" }))
   await waitFor(() => expect(save).toHaveBeenCalledTimes(3))
   const version = await api.load()
@@ -126,17 +137,70 @@ test("running profiles can override individual settings, suppress a binding, and
   group.focus()
   await user.keyboard("{ArrowDown}{End}{Enter}")
   expect(group.textContent).toContain("Off")
+  await user.click(screen.getByRole("button", { name: "Edit Press key 1" }))
   await user.click(screen.getByRole("button", { name: "Clear" }))
-  expect(screen.getByText("Unassigned", { selector: "strong" })).toBeTruthy()
+  expect(screen.getAllByRole("button", { name: "Edit Press key 1 · Unassigned" })).not.toHaveLength(0)
+  await user.click(screen.getByRole("button", { name: "Edit Press key 1" }))
   const pointer = screen.getByRole("combobox", { name: "Mouse or scroll action" })
   pointer.focus()
   await user.keyboard("{ArrowDown}{End}{Enter}")
-  expect(screen.getByText("Scroll down", { selector: "strong" })).toBeTruthy()
+  expect(screen.getAllByRole("button", { name: "Edit Press key 1 · Scroll down" })).not.toHaveLength(0)
+  await user.click(screen.getByRole("button", { name: "Edit Press key 1" }))
   await user.click(screen.getByRole("button", { name: "Use All apps" }))
+  await user.click(screen.getByRole("button", { name: "Edit Press key 1" }))
   expect(screen.getByText("Inherited")).toBeTruthy()
+  await user.keyboard("{Escape}")
   await user.click(screen.getByRole("button", { name: "Save changes" }))
   await screen.findByText("Changes saved")
   const { settings } = await api.load()
   expect(settings.apps?.inkscape).toEqual({ touchRing: false, bindings: {} })
   expect(settings.global?.bindings?.["express.1"]).toBe("Control+Z")
+})
+
+test("opening a binding focuses capture, returns focus and saves only after a separate Ctrl+S", async () => {
+  const user = userEvent.setup()
+  const api = makePreviewApi()
+  const persist = api.save
+  let releaseSave!: () => void
+  const gate = new Promise<void>(resolve => { releaseSave = resolve })
+  const save = vi.spyOn(api, "save").mockImplementation(async (...args) => {
+    await gate
+    return persist(...args)
+  })
+  render(<App api={api} />)
+  await screen.findByRole("heading", { name: "Huion HS610" })
+
+  const keys = within(screen.getByLabelText("Tablet bindings"))
+  const key = keys.getByRole("button", { name: "Edit Press key 1 · Ctrl+Z" })
+  key.focus()
+  await user.keyboard("{Enter}")
+  const capture = await screen.findByRole("button", { name: "Press a shortcut…" })
+  await waitFor(() => expect(document.activeElement).toBe(capture))
+  await user.keyboard("{Control>}{Escape}{/Control}")
+  await waitFor(() => expect(document.activeElement).toBe(key))
+  expect(screen.queryByRole("dialog", { name: "Press key 1" })).toBeNull()
+
+  await user.keyboard("{Enter}")
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Press a shortcut…" })))
+  await user.keyboard("{Control>}s{/Control}")
+  await waitFor(() => expect(document.activeElement).toBe(key))
+  expect(save).not.toHaveBeenCalled()
+  expect(keys.getByRole("button", { name: "Edit Press key 1 · Ctrl+S" })).toBe(key)
+
+  const nextKey = keys.getByRole("button", { name: "Edit Press key 2 · Ctrl+Shift+Z" })
+  await user.tab()
+  expect(document.activeElement).toBe(nextKey)
+  await user.keyboard("{Enter}")
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Press a shortcut…" })))
+  await user.keyboard("{Shift}")
+  await waitFor(() => expect(document.activeElement).toBe(nextKey))
+  expect(keys.getByRole("button", { name: "Edit Press key 2 · Shift" })).toBe(nextKey)
+
+  await user.keyboard("{Control>}s{/Control}")
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole("button", { name: "Saving changes" }).getAttribute("aria-disabled")).toBe("true")
+  expect(screen.queryByText("Changes saved")).toBeNull()
+  await act(async () => releaseSave())
+  await screen.findByText("Changes saved")
+  expect((await api.load()).settings.global?.bindings?.["express.1"]).toBe("Control+S")
 })

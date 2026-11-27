@@ -1,8 +1,9 @@
 import { useRef, useState } from "react"
-import { CircleHelp, Keyboard, Pin, RotateCcw, Unlink2 } from "lucide-react"
+import { Keyboard, Pin, RotateCcw, Unlink2, X } from "lucide-react"
 import { Input as BehaviorInput } from "@ui-sdk/react/input"
 import { Input } from "@/components/ui/input"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Popover, PopoverClose, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover"
+import type { ComponentProps, ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Action, Choice, Scale, Toggle } from "./primitives"
 import { actionLabel, modifierKeys, pointerActions, shortcutFor, type Control } from "@/lib/controls"
@@ -32,13 +33,33 @@ export function GroupControl({ group, settings, profile, onChange }: {
   </div>
 }
 
-export function BindingEditor({ control, settings, profile, onChange }: {
+type BindingProps = {
   control: Control
   settings: Settings
   profile: string | null
-  onChange: (action: string | undefined) => void
-}) {
-  const [listening, setListening] = useState(false)
+  disabled: boolean
+  onChange: (control: Control, action: string | undefined) => void
+}
+
+export function BindingTrigger({ control, settings, profile, disabled, onChange, children, ...trigger }:
+  BindingProps & Omit<ComponentProps<typeof PopoverTrigger>, "onChange" | "children"> & { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return <Popover open={open && !disabled} onOpenChange={setOpen}>
+    <PopoverTrigger {...trigger} title={open ? undefined : trigger.title} disabled={disabled}>{children}</PopoverTrigger>
+    <PopoverContent className="binding-popover" side="right" align="start" sideOffset={8}
+      collisionPadding={12} initialFocus=".capture-button">
+      {open && !disabled && <BindingEditor control={control} settings={settings} profile={profile}
+        onChange={action => { onChange(control, action); setOpen(false) }} onClose={() => setOpen(false)} />}
+    </PopoverContent>
+  </Popover>
+}
+
+function BindingEditor({ control, settings, profile, onChange, onClose }:
+  Pick<BindingProps, "control" | "settings" | "profile"> & {
+    onChange: (action: string | undefined) => void
+    onClose: () => void
+  }) {
+  const [listening, setListening] = useState(true)
   const [hint, setHint] = useState("")
   const [manual, setManual] = useState("")
   const [manualError, setManualError] = useState("")
@@ -54,33 +75,29 @@ export function BindingEditor({ control, settings, profile, onChange }: {
     setHint("")
     pendingModifier.current = null
   }
-  return <section className="inspector-block">
-    <div className="inspector-heading">
-      <div className="selected-symbol" aria-hidden="true">{control.mark}</div>
-      <div>
-        <p className="overline">{control.id.startsWith("pen") ? "Pen binding" : groupLabels[control.group]}</p>
-        <h2>{control.label}</h2>
-      </div>
+  return <div className="binding-editor">
+    <div className="section-title">
+      <PopoverTitle className="binding-title">{control.label}</PopoverTitle>
+      <PopoverClose render={<Action variant="ghost" size="icon-sm" aria-label="Close binding editor" />}><X /></PopoverClose>
     </div>
-    <div className="current-binding">
-      <span className="small-label">Assigned action</span>
-      <div className="current-value">
-        {action && !pointer
-          ? <span className="key-chord">{action.split("+").map((key, i) => <kbd key={`${i}-${key}`}>{actionLabel(key)}</kbd>)}</span>
-          : <strong>{actionLabel(action)}</strong>}
-        {profile !== null && <Badge variant="secondary">{inherited ? "Inherited" : "Override"}</Badge>}
-      </div>
+    <div className="current-value" aria-label="Current action">
+      {action && !pointer
+        ? <span className="key-chord">{action.split("+").map((key, i) => <kbd key={`${i}-${key}`}>{actionLabel(key)}</kbd>)}</span>
+        : <strong>{actionLabel(action)}</strong>}
+      {profile !== null && <Badge variant="secondary">{inherited ? "Inherited" : "Override"}</Badge>}
     </div>
     <div className="assign-actions">
       <Action variant="outline" size="lg" className="capture-button" data-listening={listening || undefined}
+        aria-describedby={listening ? "capture-hint" : undefined}
         onClick={() => { setListening(true); setHint(""); pendingModifier.current = null }}
         onBlur={() => { setListening(false); setHint(""); pendingModifier.current = null }}
         onKeyDown={event => {
-          if (!listening || event.repeat) return
+          if (!listening || event.nativeEvent.isComposing) return
           if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) return
           event.preventDefault()
           event.stopPropagation()
-          if (event.key === "Escape") { setListening(false); setHint(""); return }
+          if (event.repeat) return
+          if (event.key === "Escape") { pendingModifier.current = null; onClose(); return }
           const value = shortcutFor(event)
           if (!value) { pendingModifier.current = null; setHint("That key cannot be captured."); return }
           if (Object.hasOwn(modifierKeys, event.key)) { pendingModifier.current = value; return }
@@ -93,7 +110,7 @@ export function BindingEditor({ control, settings, profile, onChange }: {
         }}>
         <Keyboard data-icon="inline-start" /> {listening ? "Press a shortcut…" : "Record shortcut"}
       </Action>
-      {listening && <p className="input-hint" role="status">{hint || "Esc cancels recording."}</p>}
+      {listening && <p id="capture-hint" className="input-hint" role="status">{hint || "Esc to cancel · Tab for more actions"}</p>}
       <Choice label="Mouse or scroll action" value={pointer?.value ?? null} options={pointerActions}
         placeholder="Mouse or scroll…" onChange={onChange} />
       <details className="manual-action">
@@ -133,7 +150,7 @@ export function BindingEditor({ control, settings, profile, onChange }: {
     {(!groupOn || !softOn) && <p className="input-hint">
       {!softOn ? "Enable pen zones to use this binding." : profile === null ? "This control group is off." : "This control group is off for this profile."}
     </p>}
-  </section>
+  </div>
 }
 
 export function PressureEditor({ value, inherited, profile, onChange }: {
@@ -142,17 +159,30 @@ export function PressureEditor({ value, inherited, profile, onChange }: {
   profile: string | null
   onChange: (value: number | undefined) => void
 }) {
-  const curve = Array.from({ length: 51 }, (_, i) => {
-    const x = i / 50
-    return `${Math.round(8 + 236 * x)},${Math.round(102 - 94 * x ** value)}`
+  const curve = Array.from({ length: 81 }, (_, i) => {
+    const x = i / 80
+    return `${x * 100},${100 - 100 * x ** value}`
   }).join(" ")
-  return <section className="inspector-block additional-inspector">
-    <div className="section-title"><h3>Pressure curve</h3><output>{value.toFixed(2)} γ</output></div>
-    <svg className="pressure-curve" viewBox="0 0 252 110" role="img" aria-label={`Pressure response at gamma ${value}`}>
-      <path className="curve-grid" d="M8 8V102H244 M8 55H244 M126 8V102" />
-      <path className="curve-linear" d="M8 102L244 8" />
-      <polyline className="curve-active" points={curve} />
-    </svg>
+  return <section className="pressure-editor" aria-label="Pressure curve">
+    <div className="section-title">
+      <div className="curve-key"><span>Response</span><span>Linear</span></div>
+      <output aria-label="Gamma">{value.toFixed(2)} γ</output>
+    </div>
+    <figure className="curve-figure">
+      <span className="curve-y">Output pressure</span>
+      <div className="plot">
+        <span className="axis-max">100%</span><span className="axis-min">0%</span>
+        <svg className="pressure-curve" viewBox="0 0 100 100" preserveAspectRatio="none"
+          role="img" aria-label={`Pressure response at gamma ${value}`}>
+          <path className="curve-grid" d="M0 0H100V100 M0 25H100 M0 50H100 M0 75H100 M25 0V100 M50 0V100 M75 0V100" />
+          <path className="curve-axis" d="M0 0V100H100" />
+          <path className="curve-linear" d="M0 100L100 0" />
+          <polyline className="curve-active" points={curve} />
+        </svg>
+        <span className="axis-end">100%</span>
+      </div>
+      <figcaption>Pen pressure</figcaption>
+    </figure>
     <Scale label="Pressure gamma" value={value} min={Math.min(value, .25)} max={Math.max(value, 4)} step={.05} onChange={onChange} />
     <div className="scale-labels"><span>Softer</span><span>Firmer</span></div>
     {inherited ? <Action variant="ghost" size="sm" onClick={() => onChange(value)}>
@@ -170,12 +200,9 @@ export function SoftZoneEditor({ zones, onChange }: {
 }) {
   const enabled = zones?.enabled === true
   const height = Math.max(1, Math.min(20, zones?.heightPercent ?? 6))
-  return <section className="inspector-block additional-inspector">
-    <div className="section-title"><h3>Pen zones</h3><Toggle label="Enable pen zones" checked={enabled} onChange={checked => onChange({ enabled: checked })} /></div>
-    <Alert className="soft-note">
-      <CircleHelp />
-      <AlertDescription>Emulates the printed keys. Hover over the top strip and hold the selected pen button. The nib must stay off the tablet.</AlertDescription>
-    </Alert>
+  return <section className="zone-editor">
+    <div className="section-title"><h2>Pen zones</h2><Toggle label="Enable pen zones" checked={enabled} onChange={checked => onChange({ enabled: checked })} /></div>
+    <p className="input-hint">To trigger a printed key, hover over the strip and hold the selected pen button. Keep the nib off the tablet.</p>
     {enabled && <>
       <div className="section-title"><span className="small-label">Strip height</span><output>{height}%</output></div>
       <Scale label="Strip height" value={height} min={1} max={20} step={.5} onChange={heightPercent => onChange({ heightPercent })} />

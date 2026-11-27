@@ -1,15 +1,15 @@
 import type { CSSProperties } from "react"
-import { Button } from "@ui-sdk/react/button"
-import { CornerDownRight, RotateCcw, RotateCw } from "lucide-react"
+import { BindingTrigger } from "./inspectors"
+import { Circle, RotateCcw, RotateCw } from "lucide-react"
 import { actionLabel, express, pen, ring, soft, type Control, type View } from "@/lib/controls"
 import { effectiveBinding, type Settings } from "@/lib/settings"
 
 type MapProps = {
   view: View
-  selected: Control
   settings: Settings
   profile: string | null
-  onSelect: (control: Control) => void
+  disabled: boolean
+  onChange: (control: Control, action: string | undefined) => void
 }
 
 export function DeviceMap(props: MapProps) {
@@ -19,7 +19,7 @@ export function DeviceMap(props: MapProps) {
   </section>
 }
 
-const tablet = { x: 153, y: 43, w: 800, h: 480 }
+const tablet = { x: 153, y: 43 }
 const tabletScene = { w: 986, h: 566 }
 const softBounds = { x: 159, y: 61, w: 581, h: 363 }
 
@@ -27,19 +27,28 @@ function point(x: number, y: number, scene: { w: number; h: number }): CSSProper
   return { left: `${x / scene.w * 100}%`, top: `${y / scene.h * 100}%` }
 }
 
-function BindingCard({ control, selected, settings, profile, onSelect, style, className = "" }:
+function BindingCard({ control, settings, profile, style, className = "", ...props }:
   Omit<MapProps, "view"> & { control: Control; style?: CSSProperties; className?: string }) {
   const value = effectiveBinding(settings, profile, control.id)
-  return <Button className={`binding-card ${className}`} style={style}
-    aria-label={`Select ${control.label}: ${actionLabel(value)}`} title={`${control.label} · ${actionLabel(value)}`}
-    aria-pressed={control.id === selected.id} onClick={() => onSelect(control)}>
-    <span className="marker-label" aria-hidden="true">{control.mark}</span>
-    <span className="binding-card-value">{actionLabel(value)}</span>
-  </Button>
+  return <BindingTrigger {...props} control={control} settings={settings} profile={profile}
+    className={`binding-card ${className}`} style={style}
+    aria-label={`Edit ${control.label} · ${actionLabel(value)}`} title={`${control.label} · ${actionLabel(value)}`}>
+    <span className="marker-label" aria-hidden="true">
+      {control.id === "ring.ccw" ? <RotateCcw /> : control.id === "ring.cw" ? <RotateCw />
+        : control.id === "ring.center" ? <Circle /> : control.mark}
+    </span>
+    <span className="binding-card-value">{control.group === "softKeys" && !value ? "None" : actionLabel(value)}</span>
+  </BindingTrigger>
+}
+
+export function SoftKeys(props: Omit<MapProps, "view">) {
+  return <div className="soft-ledger" aria-label="Soft-key bindings">
+    {soft.map(control => <BindingCard {...props} key={control.id} control={control} />)}
+  </div>
 }
 
 function TabletStage(props: MapProps) {
-  const { view, selected, onSelect, settings, profile } = props
+  const { view, settings } = props
   const isSoft = view === "soft"
   const keys = isSoft ? soft : [...express, ...ring]
   const height = Math.max(1, Math.min(20, settings.global?.softZones?.heightPercent ?? 6))
@@ -63,15 +72,13 @@ function TabletStage(props: MapProps) {
       }} />}
       <svg className="leaders" viewBox={`0 0 ${tabletScene.w} ${tabletScene.h}`} aria-hidden="true">
         {!isSoft && callouts.map(({ key, y, bend }) => (
-          <polyline className="express-leader" key={key.id} data-selected={selected.id === key.id || undefined}
+          <polyline className="express-leader" key={key.id}
             points={`132,${y} ${bend},${y} ${tablet.x + key.x - 9},${tablet.y + key.y} ${tablet.x + key.x},${tablet.y + key.y}`} />
         ))}
         {!isSoft && ringCallouts.map(({ key, y }) => (
-          <polyline className="ring-leader" key={key.id} data-selected={selected.id === key.id || undefined}
+          <polyline className="ring-leader" key={key.id}
             points={`${tablet.x + key.x},${tablet.y + key.y} 278,${y} 312,${y}`} />
         ))}
-        {isSoft && <polyline data-selected="true"
-          points={`${tablet.x + selected.x},${tablet.y + selected.y} ${tablet.x + selected.x},72 ${tablet.x + selected.x},43`} />}
       </svg>
       {!isSoft && callouts.map(({ key, y }) => (
         <BindingCard {...props} key={key.id} control={key} className="express-card" style={point(8, y, tabletScene)} />
@@ -79,36 +86,30 @@ function TabletStage(props: MapProps) {
       {!isSoft && ringCallouts.map(({ key, y }) => (
         <BindingCard {...props} key={key.id} control={key} className="ring-card" style={point(312, y, tabletScene)} />
       ))}
-      {keys.map(key => <Button key={key.id} className="hotspot" data-kind={key.group}
+      {keys.map(key => <BindingTrigger {...props} key={key.id} control={key} className="hotspot" data-kind={key.group}
         style={pointOnTablet(key)} aria-label={`Edit ${key.label}`} title={key.label}
-        aria-pressed={selected.id === key.id} onClick={() => onSelect(key)}>
+        tabIndex={-1}>
         {key.id === "ring.ccw" ? <RotateCcw /> : key.id === "ring.cw" ? <RotateCw /> : isSoft ? key.mark : <i />}
-      </Button>)}
+      </BindingTrigger>)}
     </div>
-    {isSoft ? <div className="soft-ledger" aria-label="Soft-key bindings">
-      {soft.map(control => <Button key={control.id} className="soft-chip"
-        aria-label={`Select ${control.label}: ${actionLabel(effectiveBinding(settings, profile, control.id))}`}
-        aria-pressed={selected.id === control.id} onClick={() => onSelect(control)}>{control.mark}</Button>)}
-    </div> : <div className="compact-ledger" aria-label="Tablet bindings">
+    {!isSoft && <div className="compact-ledger" aria-label="Tablet bindings">
       {keys.map(control => <BindingCard {...props} key={control.id} control={control} />)}
     </div>}
   </>
 }
 
 function PenStage(props: MapProps) {
-  const scene = { w: 590, h: 500 }
-  const penPhoto = { x: 220, y: 43 }
+  const scene = { w: 355, h: 445 }
+  const penPhoto = { x: 20, y: 13 }
   return <div className="stage-scene pen-scene">
     <img className="pen-photo" src="/devices/pw100.webp" alt="Huion PW100 pen in its stand" draggable={false} />
     <svg className="leaders" viewBox={`0 0 ${scene.w} ${scene.h}`} aria-hidden="true">
-      {pen.map((key, i) => <polyline key={key.id} data-selected={props.selected.id === key.id || undefined}
-        points={`${penPhoto.x + key.x},${penPhoto.y + key.y} 335,${345 - i * 65} 363,${345 - i * 65}`} />)}
+      {pen.map((key, i) => <polyline key={key.id}
+        points={`${penPhoto.x + key.x},${penPhoto.y + key.y} 113,${315 - i * 65} 135,${315 - i * 65}`} />)}
     </svg>
     {pen.map((key, i) => <BindingCard {...props} key={key.id} control={key} className="pen-card"
-      style={point(363, 345 - i * 65, scene)} />)}
-    {pen.map(key => <Button key={key.id} className="hotspot" style={point(penPhoto.x + key.x, penPhoto.y + key.y, scene)}
-      aria-label={`Edit ${key.label}`} title={key.label} aria-pressed={props.selected.id === key.id}
-      onClick={() => props.onSelect(key)}><i /></Button>)}
-    <span className="pen-annotation"><CornerDownRight size={14} aria-hidden="true" /> PW100</span>
+      style={point(135, 315 - i * 65, scene)} />)}
+    {pen.map(key => <BindingTrigger {...props} key={key.id} control={key} className="hotspot" style={point(penPhoto.x + key.x, penPhoto.y + key.y, scene)}
+      aria-label={`Edit ${key.label}`} title={key.label} tabIndex={-1}><i /></BindingTrigger>)}
   </div>
 }

@@ -72,15 +72,16 @@ export function Scale({ label, value, min, max, step, onChange }: {
   </Slider>
 }
 
-export function Confirm({ trigger, title, description, confirm, onConfirm }: {
+export function Confirm({ trigger, title, description, confirm, onConfirm, disabled = false }: {
   trigger: React.ReactElement
   title: string
   description: string
   confirm: string
+  disabled?: boolean
   onConfirm: () => void
 }) {
   const [open, setOpen] = useState(false)
-  return <AlertDialog open={open} onOpenChange={setOpen}>
+  return <AlertDialog open={open} onOpenChange={next => { if (!next || !disabled) setOpen(next) }}>
     <AlertDialogTrigger render={trigger} />
     <AlertDialogContent>
       <AlertDialogHeader>
