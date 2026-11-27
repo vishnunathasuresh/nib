@@ -13,14 +13,74 @@ test("the device map exposes named controls to the ui-sdk agent, including the m
   const entries = agent.snapshot().filter(entry => !entry.offPage && entry.component !== "more")
   expect(entries.every(entry => entry.label)).toBe(true)
   expect(entries.map(entry => entry.label)).toEqual(expect.arrayContaining([
-    "Enable remapping", "Device controls", "Press keys", "Touch ring",
-    "Edit Press key 12", "Edit Center press", "Edit Clockwise", "Edit Counterclockwise",
+    "Enable remapping", "Device controls", "Press keys", "Touch ring", "Ring mode to edit",
+    "Edit Press key 12", "Edit Canvas Zoom Clockwise", "Edit Canvas Zoom Counterclockwise",
   ]))
+  expect(screen.getByRole("img", { name: "Center press cycles ring modes" })).toBeTruthy()
+  expect(screen.queryByRole("button", { name: /center press/i })).toBeNull()
+  const ringMode = entries.find(entry => entry.label === "Ring mode to edit")!
+  const brush = ringMode.items?.find(item => item.label === "Brush Size")
+  expect(brush).toBeDefined()
+  const modeResult = await agent.act({ steps: [{ ref: ringMode.ref, action: "setValue", args: [brush!.value] }] })
+  expect(modeResult.ok, modeResult.error?.message).toBe(true)
+  expect(screen.getByRole("button", { name: "Edit Clockwise · RightBracket" })).toBeTruthy()
   const remapping = entries.find(entry => entry.label === "Enable remapping")!
   const action = remapping.actions.find(action => action === "setChecked" || action === "toggle")!
   const result = await agent.act({ steps: [{ ref: remapping.ref, action, args: action === "setChecked" ? [false] : [] }] })
   expect(result.ok, result.error?.message).toBe(true)
   expect(screen.getByRole("switch", { name: "Enable remapping" }).getAttribute("aria-checked")).toBe("false")
+})
+
+test("ring tabs change only the bindings being edited and save per-profile overrides", async () => {
+  const user = userEvent.setup()
+  const api = makePreviewApi()
+  const save = vi.spyOn(api, "save")
+  render(<App api={api} />)
+  await screen.findByRole("heading", { name: "Huion HS610" })
+
+  const zoom = screen.getByRole("tab", { name: "Canvas Zoom" })
+  zoom.focus()
+  await user.keyboard("{ArrowRight}{Enter}")
+  expect(screen.getByRole("tab", { name: "Brush Size" }).getAttribute("aria-selected")).toBe("true")
+  expect(screen.getByRole("button", { name: "Edit Counterclockwise · LeftBracket" })).toBeTruthy()
+  await user.keyboard("{ArrowRight}{Enter}")
+  expect(screen.getByRole("button", { name: "Edit Clockwise · Scroll up" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Save changes" }).getAttribute("aria-disabled")).toBe("true")
+  expect(save).not.toHaveBeenCalled()
+
+  await user.click(screen.getByRole("button", { name: "Select krita profile" }))
+  await user.click(screen.getByRole("button", { name: "Edit Clockwise · Scroll up" }))
+  await user.click(screen.getByRole("button", { name: "Clear" }))
+  expect(screen.getByRole("button", { name: "Edit Clockwise · Unassigned" })).toBeTruthy()
+  await user.click(screen.getByRole("button", { name: "Save changes" }))
+  await screen.findByText("Changes saved")
+  const { settings } = await api.load()
+  expect(settings.apps?.krita.bindings?.["ring.scroll.cw"]).toBe("")
+  expect(settings.global?.bindings?.["ring.cw"]).toBe("ScrollUp")
+  expect(settings.global?.bindings?.["ring.center"]).toBe("Space")
+  await user.click(screen.getByRole("button", { name: "Edit Clockwise · Unassigned" }))
+  await user.click(screen.getByRole("button", { name: "Remove override" }))
+  expect(screen.getByRole("button", { name: "Edit Clockwise · Scroll up" })).toBeTruthy()
+})
+
+test("tablet presence and filter status update independently on polling", async () => {
+  const api = makePreviewApi()
+  const status = vi.spyOn(api, "status")
+    .mockResolvedValueOnce({ connected: false, filterLoaded: true, runningApps: [] })
+    .mockResolvedValue({ connected: true, filterLoaded: false, runningApps: [] })
+  vi.useFakeTimers()
+  try {
+    render(<App api={api} />)
+    await act(async () => {})
+    expect(screen.getByText("Tablet disconnected")).toBeTruthy()
+    expect(screen.getByText("OTD filter loaded")).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(status).toHaveBeenCalledTimes(2)
+    expect(screen.getByText("Tablet connected")).toBeTruthy()
+    expect(screen.getByText("OTD filter unloaded")).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test("keyboard switch and tab navigation, shortcut capture, profile add/remove, and discard confirmation work", async () => {

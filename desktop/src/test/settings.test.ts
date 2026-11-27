@@ -20,6 +20,42 @@ test("fields inherit independently and empty bindings suppress inherited actions
   expect(reset.future).toBe("keep")
 })
 
+test("ring modes use factory defaults and only Page Scroll falls back to legacy bindings", () => {
+  const defaults = {
+    "ring.zoom.cw": "Plus", "ring.zoom.ccw": "Minus",
+    "ring.brush.cw": "RightBracket", "ring.brush.ccw": "LeftBracket",
+    "ring.scroll.cw": "ScrollUp", "ring.scroll.ccw": "ScrollDown",
+  }
+  for (const [key, value] of Object.entries(defaults)) {
+    expect(effectiveBinding({}, "Krita", key)).toBe(value)
+  }
+
+  const legacy: Settings = {
+    global: { bindings: { "ring.cw": "A", "ring.ccw": "Left", "ring.center": "Space" } },
+    apps: { Krita: { bindings: { "RING.CW": "B", "ring.ccw": "" } } },
+  }
+  expect(effectiveBinding(legacy, "krita", "ring.zoom.cw")).toBe("Plus")
+  expect(effectiveBinding(legacy, null, "ring.scroll.cw")).toBe("A")
+  expect(effectiveBinding(legacy, "krita", "ring.scroll.cw")).toBe("B")
+  expect(effectiveBinding(legacy, "krita", "ring.scroll.ccw")).toBe("")
+
+  const global = setBinding(legacy, null, "ring.scroll.cw", "")
+  expect(effectiveBinding(global, "krita", "ring.scroll.cw")).toBe("")
+  const app = setBinding(global, "krita", "ring.scroll.cw", "Down")
+  expect(effectiveBinding(app, "krita", "RING.SCROLL.CW")).toBe("Down")
+  expect(app.global?.bindings?.["ring.center"]).toBe("Space")
+  expect(app.apps?.Krita.bindings?.["RING.CW"]).toBe("B")
+})
+
+test("stale saves reconcile casing variants of a mode binding as one conflict", () => {
+  const base = { global: { bindings: { "ring.center": "Space" } } }
+  const draft = setBinding(base, null, "ring.zoom.cw", "")
+  const latest = setBinding(base, null, "RING.ZOOM.CW", "F1")
+  const { conflicts, settings } = mergeSettings(base, draft, latest)
+  expect(conflicts).toEqual([{ path: ["global", "bindings", "RING.ZOOM.CW"], draft: "", latest: "F1" }])
+  expect(settings.global?.bindings).toEqual({ "ring.center": "Space", "RING.ZOOM.CW": "" })
+})
+
 test("stale reconciliation retains non-overlapping and unknown changes and resolves conflicts explicitly", () => {
   const base: Settings = { enabled: false, apps: { Krita: { bindings: { "ring.center": "Space" } } } }
   const draft = setBinding({ ...base, enabled: true }, "krita", "ring.center", "")

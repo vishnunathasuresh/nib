@@ -19,6 +19,10 @@ The checked local OTD 0.6.8 source/API is the build reference. In particular:
 - OTD's Linux virtual keyboard exposes names such as `Control`, `Shift`, `Alt`,
   `Application`, `Escape`, and `Z`; the plugin validates every configured key
   against the injected `SupportedKeys` set.
+- The installed OTD 0.6.8 daemon also exposes the default ring key names
+  `Plus`, `Minus`, `RightBracket`, and `LeftBracket`; the filter uses those
+  exact names for Canvas Zoom and Brush Size defaults. The desktop companion
+  keeps the same defaults for effective-profile resolution.
 
 ## HS610 report evidence
 
@@ -77,7 +81,12 @@ leave `softZones` absent; soft bindings then remain inert.
 - Config changes and focus changes release held key/mouse actions under the
   engine lock. The next report uses the new app mapping. Scroll actions are
   pulses and never held.
-- Out-of-range reports release custom pen, express, and center states so a pen
+- Ring center mode changes are rising-edge-only. A mode transition clears the
+  touch position so a center press or touch lift cannot create a stale delta;
+  the mode itself survives normal focus/profile reloads. Notifications are
+  queued through a bounded worker so `notify-send` is never run on the report
+  thread and is best-effort when the user session is unavailable.
+- Out-of-range reports release custom pen and express states so a pen
   removal cannot leave a virtual input held.
 - A custom press group suppresses only the two official pen switch slots. The
   HS610 parser can carry an extra pen-button bit; it is intentionally left

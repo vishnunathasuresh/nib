@@ -1,8 +1,9 @@
-import type { CSSProperties } from "react"
+import { useState, type CSSProperties } from "react"
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs"
 import { BindingTrigger } from "./inspectors"
-import { Circle, RotateCcw, RotateCw } from "lucide-react"
-import { actionLabel, express, pen, ring, soft, type Control, type View } from "@/lib/controls"
-import { effectiveBinding, type Settings } from "@/lib/settings"
+import { RotateCcw, RotateCw } from "lucide-react"
+import { actionLabel, express, pen, ringDirections, ringModes, soft, softTargetLift, type Control, type View } from "@/lib/controls"
+import { effectiveBinding, effectiveField, type Settings } from "@/lib/settings"
 
 type MapProps = {
   view: View
@@ -14,14 +15,16 @@ type MapProps = {
 
 export function DeviceMap(props: MapProps) {
   const stage = props.view === "pen" ? <PenStage {...props} /> : <TabletStage {...props} />
-  return <section className="device-stage" aria-label="Interactive device photograph">
+  return <section className="device-stage" aria-label={props.view === "tablet" ? "Tablet bindings and photograph" : "Interactive device photograph"}>
     {stage}
   </section>
 }
 
 const tablet = { x: 153, y: 43 }
 const tabletScene = { w: 986, h: 566 }
-const softBounds = { x: 159, y: 61, w: 581, h: 363 }
+const softBounds = { x: 159, y: 61 - softTargetLift, w: 581, h: 363 }
+
+const softLabelStyle = { translate: `0 ${softTargetLift / tabletScene.w * 100}cqw` }
 
 function point(x: number, y: number, scene: { w: number; h: number }): CSSProperties {
   return { left: `${x / scene.w * 100}%`, top: `${y / scene.h * 100}%` }
@@ -33,10 +36,7 @@ function BindingCard({ control, settings, profile, style, className = "", ...pro
   return <BindingTrigger {...props} control={control} settings={settings} profile={profile}
     className={`binding-card ${className}`} style={style}
     aria-label={`Edit ${control.label} · ${actionLabel(value)}`} title={`${control.label} · ${actionLabel(value)}`}>
-    <span className="marker-label" aria-hidden="true">
-      {control.id === "ring.ccw" ? <RotateCcw /> : control.id === "ring.cw" ? <RotateCw />
-        : control.id === "ring.center" ? <Circle /> : control.mark}
-    </span>
+    <span className="marker-label" aria-hidden="true">{control.group === "touchRing" ? control.label : control.mark}</span>
     <span className="binding-card-value">{control.group === "softKeys" && !value ? "None" : actionLabel(value)}</span>
   </BindingTrigger>
 }
@@ -48,9 +48,12 @@ export function SoftKeys(props: Omit<MapProps, "view">) {
 }
 
 function TabletStage(props: MapProps) {
-  const { view, settings } = props
+  const { view, settings, profile } = props
   const isSoft = view === "soft"
-  const keys = isSoft ? soft : [...express, ...ring]
+  const [mode, setMode] = useState<string>(ringModes[0].id)
+  const selectedMode = ringModes.find(candidate => candidate.id === mode) ?? ringModes[0]
+  const keys = isSoft ? soft : [...express, ...ringDirections(selectedMode.id)]
+  const customRing = settings.enabled === true && effectiveField(settings, profile, "touchRing")
   const height = Math.max(1, Math.min(20, settings.global?.softZones?.heightPercent ?? 6))
   const mapOn = settings.global?.softZones?.enabled === true
   function pointOnTablet(control: Control) {
@@ -61,8 +64,26 @@ function TabletStage(props: MapProps) {
     y: i < 6 ? 58 + i * 31 : 336 + (i - 6) * 31,
     bend: 144 + (i % 2) * 43,
   }))
-  const ringCallouts = ring.map((key, i) => ({ key, y: 246 + i * 35 }))
   return <>
+    {!isSoft && <section className="ring-editor" aria-labelledby="ring-editor-title">
+      <Tabs value={mode} onValueChange={next => { if (next) setMode(next) }}>
+        <div className="ring-editor-header">
+          <h2 id="ring-editor-title">Ring bindings</h2>
+          <TabsList className="ring-mode-tabs" aria-label="Ring mode to edit" aria-describedby="ring-mode-help">
+            {ringModes.map(candidate => <TabsTab key={candidate.id} value={candidate.id}>{candidate.label}</TabsTab>)}
+          </TabsList>
+        </div>
+        {ringModes.map(candidate => <TabsPanel key={candidate.id} value={candidate.id}>
+          <div className="ring-binding-row">
+            {ringDirections(candidate.id).map(key => <BindingCard {...props} key={key.id} control={key} />)}
+          </div>
+        </TabsPanel>)}
+        <p id="ring-mode-help" className="input-hint">
+          These tabs select bindings to edit. Press the tablet’s center to cycle modes.
+          {!customRing && " Stock ring behavior applies with Remapping or Touch ring off."}
+        </p>
+      </Tabs>
+    </section>}
     <div className="stage-scene tablet-scene" data-soft={isSoft || undefined}>
       <img className="tablet-photo" src="/devices/hs610.webp" alt="Top view of the Huion HS610 tablet" draggable={false} />
       {isSoft && mapOn && <div aria-hidden="true" className="soft-band" style={{
@@ -75,25 +96,21 @@ function TabletStage(props: MapProps) {
           <polyline className="express-leader" key={key.id}
             points={`132,${y} ${bend},${y} ${tablet.x + key.x - 9},${tablet.y + key.y} ${tablet.x + key.x},${tablet.y + key.y}`} />
         ))}
-        {!isSoft && ringCallouts.map(({ key, y }) => (
-          <polyline className="ring-leader" key={key.id}
-            points={`${tablet.x + key.x},${tablet.y + key.y} 278,${y} 312,${y}`} />
-        ))}
       </svg>
       {!isSoft && callouts.map(({ key, y }) => (
         <BindingCard {...props} key={key.id} control={key} className="express-card" style={point(8, y, tabletScene)} />
       ))}
-      {!isSoft && ringCallouts.map(({ key, y }) => (
-        <BindingCard {...props} key={key.id} control={key} className="ring-card" style={point(312, y, tabletScene)} />
-      ))}
+      {!isSoft && <span className="hotspot ring-center" style={point(tablet.x + 74, tablet.y + 242, tabletScene)}
+        role="img" aria-label="Center press cycles ring modes" title="Center press cycles ring modes"><i /></span>}
       {keys.map(key => <BindingTrigger {...props} key={key.id} control={key} className="hotspot" data-kind={key.group}
-        style={pointOnTablet(key)} aria-label={`Edit ${key.label}`} title={key.label}
+        style={pointOnTablet(key)} aria-label={`Edit ${key.group === "touchRing" ? `${selectedMode.label} ` : ""}${key.label}`} title={key.label}
         tabIndex={-1}>
-        {key.id === "ring.ccw" ? <RotateCcw /> : key.id === "ring.cw" ? <RotateCw /> : isSoft ? key.mark : <i />}
+        {key.group === "touchRing" ? (key.id.endsWith(".ccw") ? <RotateCcw /> : <RotateCw />)
+          : isSoft ? <span style={softLabelStyle}>{key.mark}</span> : <i />}
       </BindingTrigger>)}
     </div>
     {!isSoft && <div className="compact-ledger" aria-label="Tablet bindings">
-      {keys.map(control => <BindingCard {...props} key={control.id} control={control} />)}
+      {express.map(control => <BindingCard {...props} key={control.id} control={control} />)}
     </div>}
   </>
 }

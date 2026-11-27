@@ -17,11 +17,20 @@ export const express: Control[] = [83, 118, 153, 330, 365, 400].flatMap((y, row)
   }),
 )
 
-export const ring: Control[] = [
-  { id: "ring.ccw", label: "Counterclockwise", mark: "↶", group: "touchRing", x: 47, y: 224 },
-  { id: "ring.center", label: "Center press", mark: "·", group: "touchRing", x: 74, y: 242 },
-  { id: "ring.cw", label: "Clockwise", mark: "↷", group: "touchRing", x: 100, y: 260 },
-]
+export const ringModes = [
+  { id: "zoom", label: "Canvas Zoom" },
+  { id: "brush", label: "Brush Size" },
+  { id: "scroll", label: "Page Scroll" },
+] as const
+
+export function ringDirections(mode: typeof ringModes[number]["id"]): Control[] {
+  return [
+    { id: `ring.${mode}.cw`, label: "Clockwise", mark: "↷", group: "touchRing", x: 100, y: 260 },
+    { id: `ring.${mode}.ccw`, label: "Counterclockwise", mark: "↶", group: "touchRing", x: 47, y: 224 },
+  ]
+}
+
+export const softTargetLift = 5
 
 export const pen: Control[] = [
   { id: "pen.1", label: "Pen button 1", mark: "01", group: "pressKeys", x: 56, y: 286 },
@@ -30,7 +39,7 @@ export const pen: Control[] = [
 
 export const soft: Control[] = Array.from({ length: 16 }, (_, index) => ({
   id: `soft.${index + 1}`, label: `Soft key ${index + 1}`, mark: String(index + 1),
-  group: "softKeys", x: 177 + index * (545 / 15), y: 67,
+  group: "softKeys", x: 177 + index * (545 / 15), y: 67 - softTargetLift,
 }))
 
 export const pointerActions = [

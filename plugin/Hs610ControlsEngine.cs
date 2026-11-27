@@ -13,15 +13,17 @@ internal sealed class Hs610ControlsEngine : IDisposable
 
     private readonly object _sync = new();
     private readonly IInputSink _input;
+    private readonly IRingModeNotifier _ringModeNotifier;
     private readonly HeldAction[] _express = CreateHeldActions(BindingKeys.ExpressCount);
     private readonly HeldAction[] _pen = CreateHeldActions(BindingKeys.PenCount);
-    private readonly HeldAction _ringCenter = new();
 
     private ConfigSnapshot _config = ConfigSnapshot.Disabled;
     private FocusInfo _focus = new(null, null);
     private EffectiveSettings _settings = ConfigSnapshot.Disabled.Resolve(new(null, null));
     private Dictionary<string, InputAction?> _actions = new(StringComparer.OrdinalIgnoreCase);
     private int? _ringPosition;
+    private RingMode _ringMode = RingMode.CanvasZoom;
+    private bool _ringCenterDown;
     private int _softZone = -1;
     private uint _maxPressure = DefaultMaxPressure;
     private uint _maxX = DefaultMaxX;
@@ -29,9 +31,19 @@ internal sealed class Hs610ControlsEngine : IDisposable
     private int _ringPositionCount = DefaultRingPositions;
     private bool _disposed;
 
-    public Hs610ControlsEngine(IInputSink input)
+    public Hs610ControlsEngine(IInputSink input, IRingModeNotifier? ringModeNotifier = null)
     {
         _input = input;
+        _ringModeNotifier = ringModeNotifier ?? NullRingModeNotifier.Instance;
+    }
+
+    internal RingMode CurrentRingMode
+    {
+        get
+        {
+            lock (_sync)
+                return _ringMode;
+        }
     }
 
     public void SetTablet(TabletReference? tablet)
@@ -83,9 +95,13 @@ internal sealed class Hs610ControlsEngine : IDisposable
                 _softZone = -1;
             }
 
+            if (report is IWheelButtonReport wheelButtonReport)
+                ProcessWheelButtonLocked(wheelButtonReport);
+
             if (!_settings.Enabled)
             {
                 ReleaseAllLocked();
+                _ringPosition = null;
                 return;
             }
 
@@ -101,8 +117,6 @@ internal sealed class Hs610ControlsEngine : IDisposable
                 ProcessTabletLocked(tabletReport);
             if (report is IAuxReport auxReport)
                 ProcessAuxLocked(auxReport);
-            if (report is IWheelButtonReport wheelButtonReport)
-                ProcessWheelButtonLocked(wheelButtonReport);
             if (report is IAbsoluteWheelReport absoluteWheelReport)
                 ProcessAbsoluteWheelLocked(absoluteWheelReport);
         }
@@ -154,12 +168,22 @@ internal sealed class Hs610ControlsEngine : IDisposable
 
     private void ProcessWheelButtonLocked(IWheelButtonReport report)
     {
-        if (!_settings.TouchRing || report.WheelButtons.Length == 0 || report.WheelButtons[0].Length == 0)
+        if (report.WheelButtons.Length == 0 || report.WheelButtons[0].Length == 0)
             return;
 
         var source = report.WheelButtons[0][0];
-        HandleHeldLocked(_ringCenter, source, ActionFor("ring.center"));
+        var pressed = source && !_ringCenterDown;
+        _ringCenterDown = source;
 
+        if (!_settings.Enabled || !_settings.TouchRing)
+            return;
+
+        if (pressed)
+        {
+            _ringMode = _ringMode.Next();
+            _ringPosition = null;
+            _ringModeNotifier.Notify(_ringMode);
+        }
         var copy = report.WheelButtons.Select(buttons => (bool[])buttons.Clone()).ToArray();
         copy[0][0] = false;
         report.WheelButtons = copy;
@@ -202,11 +226,13 @@ internal sealed class Hs610ControlsEngine : IDisposable
         // HS610 recordings show the reported ring value increasing during the
         // documented counter-clockwise example. Keep this orientation explicit
         // so a future calibration can change one line if a device revision differs.
-        var key = clockwiseSteps <= counterClockwiseSteps ? "ring.cw" : "ring.ccw";
+        var direction = clockwiseSteps <= counterClockwiseSteps
+            ? RingDirection.Clockwise
+            : RingDirection.CounterClockwise;
         var steps = clockwiseSteps <= counterClockwiseSteps ? clockwiseSteps : counterClockwiseSteps;
 
         for (var i = 0; i < steps; i++)
-            PulseLocked(ActionFor(key));
+            PulseLocked(ActionFor(_ringMode.BindingKey(direction)));
     }
 
     private void ProcessSoftZoneLocked(ITabletReport report, uint pressure)
@@ -273,7 +299,7 @@ internal sealed class Hs610ControlsEngine : IDisposable
 
     private void ReleaseAllLocked()
     {
-        foreach (var state in _express.Concat(_pen).Append(_ringCenter))
+        foreach (var state in _express.Concat(_pen))
         {
             if (!state.IsDown)
                 continue;

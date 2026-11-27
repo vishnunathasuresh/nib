@@ -92,10 +92,8 @@ internal sealed class HyprlandFocusTracker : IDisposable
     {
         using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await socket.ConnectAsync(new UnixDomainSocketEndPoint(commandPath), cancellationToken).ConfigureAwait(false);
-        var command = Encoding.UTF8.GetBytes("j/activewindow");
-        await socket.SendAsync(command, SocketFlags.None, cancellationToken).ConfigureAwait(false);
-        socket.Shutdown(SocketShutdown.Send);
         await using var stream = new NetworkStream(socket, ownsSocket: false);
+        await stream.WriteAsync("j/activewindow"u8.ToArray(), cancellationToken).ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var json = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
 

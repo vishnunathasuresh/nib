@@ -29,6 +29,7 @@ public sealed class Hs610ControlsFilter : IPositionedPipelineElement<IDeviceRepo
     private Hs610ControlsEngine? _engine;
     private ConfigMonitor? _config;
     private HyprlandFocusTracker? _focus;
+    private NotifySendRingModeNotifier? _ringModeNotifier;
     private bool _disposed;
 
     public PipelinePosition Position => PipelinePosition.PreTransform;
@@ -41,7 +42,8 @@ public sealed class Hs610ControlsFilter : IPositionedPipelineElement<IDeviceRepo
         if (_engine != null || _disposed)
             return;
 
-        _engine = new Hs610ControlsEngine(new OtdInputSink(Keyboard, Mouse, Scroll));
+        _ringModeNotifier = new NotifySendRingModeNotifier();
+        _engine = new Hs610ControlsEngine(new OtdInputSink(Keyboard, Mouse, Scroll), _ringModeNotifier);
         _engine.SetTablet(Tablet);
         _config = new ConfigMonitor();
         _focus = new HyprlandFocusTracker();
@@ -87,8 +89,10 @@ public sealed class Hs610ControlsFilter : IPositionedPipelineElement<IDeviceRepo
         _config?.Dispose();
         _focus?.Dispose();
         _engine?.Dispose();
+        _ringModeNotifier?.Dispose();
         _config = null;
         _focus = null;
         _engine = null;
+        _ringModeNotifier = null;
     }
 }

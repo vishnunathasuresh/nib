@@ -148,8 +148,8 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
   const conflicts = latest && draft && saved ? mergeSettings(saved.settings, draft, latest.settings).conflicts : []
   const connection = status ? status.connected ? "Tablet connected" : "Tablet disconnected"
     : statusError ? "Tablet status unavailable" : "Checking tablet"
-  const filter = status ? status.filterLoaded ? "Filter loaded" : "Filter unloaded"
-    : statusError ? "Filter status unavailable" : "Checking filter"
+  const filter = status ? status.filterLoaded ? "OTD filter loaded" : "OTD filter unloaded"
+    : statusError ? "OTD filter status unavailable" : "Checking OTD filter"
 
   function changeBinding(control: Control, value: string | undefined) {
     edit(settings => setBinding(settings, profile, control.id, value))

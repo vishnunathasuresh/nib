@@ -7,10 +7,11 @@ using OpenTabletDriver.Plugin.Tablet.Wheel;
 var tests = new (string Name, Action Run)[]
 {
     ("config inheritance is per field and app class matching is exact/case-insensitive", ConfigInheritance),
+    ("ring bindings use new defaults and legacy scroll fallback", RingBindingInheritance),
     ("disabled mode passes reports through without input", DisabledPassThrough),
     ("express and pen transitions press, release, and suppress stock reports", ExpressAndPenTransitions),
     ("mouse actions use OTD button events", MouseActions),
-    ("ring touch lift and wrap produce oriented pulses", RingTransitions),
+    ("ring modes cycle on center rising edges and notify", RingModes),
     ("focus changes release old actions before the next press", FocusChangeReleases),
     ("opt-in soft-zone fallback requires hover and an arm switch", SoftZoneSafety),
 };
@@ -66,6 +67,41 @@ static void ConfigInheritance()
     Assert(center.WheelButtons[0][0], "touchRing=false must preserve the center report");
 }
 
+static void RingBindingInheritance()
+{
+    var config = Parse("""
+    {
+      "enabled": true,
+      "global": {
+        "touchRing": true,
+        "bindings": {
+          "ring.cw": "A",
+          "ring.ccw": "B",
+          "ring.zoom.cw": "Control+Z",
+          "ring.brush.ccw": "LeftBracket"
+        }
+      },
+      "apps": {
+        "krita": {
+          "bindings": {
+            "ring.cw": "C",
+            "ring.scroll.cw": "",
+            "ring.zoom.cw": "Plus"
+          }
+        }
+      }
+    }
+    """);
+
+    var effective = config.Resolve(new FocusInfo("krita", null));
+    Assert(effective.ActionFor("ring.zoom.cw") == "Plus", "new app binding should win");
+    Assert(effective.ActionFor("ring.zoom.ccw") == "Minus", "zoom should use its factory default");
+    Assert(effective.ActionFor("ring.brush.cw") == "RightBracket", "brush should use its factory default");
+    Assert(effective.ActionFor("ring.brush.ccw") == "LeftBracket", "global brush binding should remain");
+    Assert(effective.ActionFor("ring.scroll.cw") == "", "explicit empty new binding must win");
+    Assert(effective.ActionFor("ring.scroll.ccw") == "B", "scroll should fall back to effective legacy binding");
+}
+
 static void DisabledPassThrough()
 {
     var config = Parse("{ \"enabled\": false, \"global\": { \"pressKeys\": true, \"bindings\": { \"express.1\": \"A\" } } }");
@@ -106,21 +142,49 @@ static void ExpressAndPenTransitions()
     Assert(input.Events.Count == 4, "empty pen action must not send input");
 }
 
-static void RingTransitions()
+static void RingModes()
 {
-    var config = Parse("{ \"enabled\": true, \"global\": { \"touchRing\": true, \"bindings\": { \"ring.cw\": \"ScrollUp\", \"ring.ccw\": \"ScrollDown\" } } }");
-    var input = new FakeInput();
-    using var engine = Engine(input, config);
+    var config = Parse("{ \"enabled\": true, \"global\": { \"touchRing\": true, \"bindings\": { \"ring.center\": \"Space\" } } }");
+    var input = new FakeInput("Plus", "Minus", "RightBracket", "LeftBracket", "Space");
+    var notifier = new FakeRingModeNotifier();
+    using var engine = new Hs610ControlsEngine(input, notifier);
+    engine.SetTablet(null);
+    engine.UpdateContext(config, new FocusInfo(null, null));
     var focus = new FocusInfo(null, null);
 
     engine.Process(new WheelReport(null), config, focus); // touch lift
-    engine.Process(new WheelReport(11), config, focus); // establish position
-    engine.Process(new WheelReport(0), config, focus); // wrap: increasing ring value is CCW
-    engine.Process(new WheelReport(null), config, focus);
-    engine.Process(new WheelReport(0), config, focus); // re-touch: no phantom pulse
-    engine.Process(new WheelReport(11), config, focus); // decreasing is CW
+    engine.Process(new WheelReport(5), config, focus); // establish position
+    engine.Process(new WheelReport(4), config, focus); // clockwise: Canvas Zoom
+    engine.Process(new CenterReport(true), config, focus);
+    focus = new FocusInfo("krita", null);
+    engine.UpdateContext(config, focus);
+    engine.Process(new CenterReport(true), config, focus); // held center is not repeated
+    engine.Process(new CenterReport(false), config, focus);
+    engine.Process(new WheelReport(5), config, focus); // mode transition re-establishes touch
+    engine.Process(new WheelReport(4), config, focus); // clockwise: Brush Size
+    engine.Process(new CenterReport(true), config, focus);
+    engine.Process(new CenterReport(false), config, focus);
+    engine.Process(new WheelReport(5), config, focus);
+    engine.Process(new WheelReport(6), config, focus); // counter-clockwise: Page Scroll
 
-    Assert(input.Events.SequenceEqual(["scroll:120", "scroll:-120"]), "ring wrap and touch-lift handling should produce one pulse per step");
+    Assert(input.Events.SequenceEqual(["down:Plus", "up:Plus", "down:RightBracket", "up:RightBracket", "scroll:120"]), "ring modes should select their configured direction actions");
+    Assert(notifier.Modes.SequenceEqual([RingMode.BrushSize, RingMode.PageScroll]), "notifications should start only after center rising edges");
+    Assert(engine.CurrentRingMode == RingMode.PageScroll, "mode should remain active after a normal profile/focus reload");
+
+    var reloaded = Parse("{ \"enabled\": true, \"global\": { \"touchRing\": true } }");
+    engine.UpdateContext(reloaded, new FocusInfo("krita", null));
+    Assert(engine.CurrentRingMode == RingMode.PageScroll, "mode must survive normal context reloads");
+
+    var off = Parse("{ \"enabled\": true, \"global\": { \"touchRing\": false, \"bindings\": { \"ring.center\": \"Space\" } } }");
+    var center = new CenterReport(true);
+    engine.Process(center, off, focus);
+    Assert(center.WheelButtons[0][0], "ring-off mode must preserve stock center behavior");
+
+    engine.Process(new CenterReport(true), config, focus);
+    Assert(notifier.Modes.Count == 2, "enabling remapping during a held press must not cycle modes");
+    engine.Process(new CenterReport(false), config, focus);
+    engine.Process(new CenterReport(true), config, focus);
+    Assert(notifier.Modes.Last() == RingMode.CanvasZoom && notifier.Modes.Count == 3, "the next physical press must wrap to Canvas Zoom");
 }
 
 static void MouseActions()
@@ -199,6 +263,13 @@ sealed class FakeInput : IInputSink
     public void MouseDown(MouseButton button) => Events.Add($"down:{button}");
     public void MouseUp(MouseButton button) => Events.Add($"up:{button}");
     public void Scroll(int amount) => Events.Add($"scroll:{amount}");
+}
+
+sealed class FakeRingModeNotifier : IRingModeNotifier
+{
+    public List<RingMode> Modes { get; } = [];
+
+    public void Notify(RingMode mode) => Modes.Add(mode);
 }
 
 sealed class AuxReport : IAuxReport
