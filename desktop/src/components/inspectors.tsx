@@ -7,7 +7,7 @@ import type { ComponentProps, ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Action, Choice, Scale, Toggle } from "./primitives"
 import { actionLabel, modifierKeys, pointerActions, shortcutFor, type Control } from "@/lib/controls"
-import { effectiveBinding, effectiveField, groupLabels, isRingModeBinding, ownBinding, profileFor, type Group, type Settings, type SoftZones } from "@/lib/settings"
+import { effectiveBinding, effectiveField, groupLabels, ownBinding, profileFor, type Group, type Settings, type SoftZones } from "@/lib/settings"
 
 export type EditSettings = (update: (settings: Settings) => Settings) => void
 
@@ -66,7 +66,6 @@ function BindingEditor({ control, settings, profile, onChange, onClose }:
   const pendingModifier = useRef<string | null>(null)
   const ownAction = ownBinding(profileFor(settings, profile), control.id)
   const inherited = profile !== null && ownAction === undefined
-  const ringMode = isRingModeBinding(control.id)
   const action = effectiveBinding(settings, profile, control.id)
   const pointer = pointerActions.find(option => option.value.toLowerCase() === action.trim().toLowerCase())
   const groupOn = effectiveField(settings, profile, control.group)
@@ -138,7 +137,7 @@ function BindingEditor({ control, settings, profile, onChange, onClose }:
     </div>
     <div className="binding-tools">
       <Action variant="ghost" size="sm" disabled={profile === null ? !action : !action && !inherited}
-        onClick={() => onChange(profile === null && !ringMode ? undefined : "")}>
+        onClick={() => onChange(profile === null ? undefined : "")}>
         <Unlink2 data-icon="inline-start" /> Clear
       </Action>
       {profile !== null && (inherited
@@ -146,11 +145,8 @@ function BindingEditor({ control, settings, profile, onChange, onClose }:
           <Pin data-icon="inline-start" /> Keep this action
         </Action>
         : <Action variant="ghost" size="sm" onClick={() => onChange(undefined)}>
-          <RotateCcw data-icon="inline-start" /> {ringMode ? "Remove override" : "Use All apps"}
+          <RotateCcw data-icon="inline-start" /> Use All apps
         </Action>)}
-      {ringMode && profile === null && ownAction !== undefined && <Action variant="ghost" size="sm" onClick={() => onChange(undefined)}>
-        <RotateCcw data-icon="inline-start" /> Reset binding
-      </Action>}
     </div>
     {(!groupOn || !softOn) && <p className="input-hint">
       {!softOn ? "Enable pen zones to use this binding." : profile === null ? "This control group is off." : "This control group is off for this profile."}

@@ -13,7 +13,7 @@ import { DriverPlugins } from "@/components/driver-plugins"
 import { GroupControl, PressureEditor, SoftZoneEditor } from "@/components/inspectors"
 import { type Control, type View } from "@/lib/controls"
 import {
-  appKey, effectiveField, equalSettings, errorMessage, mergeSettings, profileFor, removeApp, setBinding, setField, updateProfile,
+  appKey, effectiveField, equalSettings, errorMessage, mergeSettings, profileFor, removeApp, setBinding, setField, setRingDirection, updateProfile,
   type DeviceStatus, type Group, type Settings, type SettingsApi, type SettingsVersion,
 } from "@/lib/settings"
 
@@ -260,7 +260,8 @@ export function App({ api, preview = false }: { api: SettingsApi; preview?: bool
                   </fieldset>}
                 </header>
                 {profileFeedback}
-                {view === "tablet" && <DeviceMap view={view} settings={draft} profile={profile} disabled={locked} onChange={changeBinding} />}
+                {view === "tablet" && <DeviceMap view={view} settings={draft} profile={profile} disabled={locked} onChange={changeBinding}
+                  onRingChange={(mode, direction) => edit(settings => setRingDirection(settings, profile, mode, direction))} />}
                 {view === "pen" && <div className="pen-workspace">
                   <fieldset disabled={locked} aria-label="Pressure controls">
                     <PressureEditor value={effectiveField(draft, profile, "pressureGamma")}

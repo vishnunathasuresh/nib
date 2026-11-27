@@ -1,4 +1,5 @@
 import type { DriverPluginsApi } from "./driver-plugins"
+import { ringBindingKeys, ringModes, type RingDirection, type RingMode } from "./controls"
 
 export type Group = "pressKeys" | "touchRing" | "softKeys"
 export type ProfileField = Group | "pressureGamma"
@@ -74,16 +75,11 @@ export function ownBinding(profile: Profile, key: string) {
   return stored === undefined ? undefined : profile.bindings?.[stored]
 }
 
-const ringDefaults: Readonly<Record<string, string>> = {
-  "ring.zoom.cw": "Plus",
-  "ring.zoom.ccw": "Minus",
-  "ring.brush.cw": "RightBracket",
-  "ring.brush.ccw": "LeftBracket",
-  "ring.scroll.cw": "ScrollUp",
-  "ring.scroll.ccw": "ScrollDown",
-}
+const ringDefaults = Object.fromEntries(ringModes.flatMap(mode =>
+  ringBindingKeys(mode).map((key, index) => [key, mode.actions[index].value]),
+))
 
-export const isRingModeBinding = (key: string) => Object.hasOwn(ringDefaults, key.toLowerCase())
+const isRingModeBinding = (key: string) => Object.hasOwn(ringDefaults, key.toLowerCase())
 
 export function effectiveBinding(settings: Settings, id: string | null, key: string) {
   const profile = profileFor(settings, id)
@@ -122,6 +118,14 @@ export function setBinding(settings: Settings, id: string | null, key: string, v
     if (value !== undefined) bindings[keys.at(-1) ?? key] = value
     return { ...profile, bindings }
   })
+}
+
+export function setRingDirection(settings: Settings, id: string | null, mode: RingMode, direction: RingDirection | undefined) {
+  const [clockwiseKey, counterclockwiseKey] = ringBindingKeys(mode)
+  const [normal, reverse] = mode.actions
+  const [clockwise, counterclockwise] = direction === "reverse" ? [reverse, normal] : [normal, reverse]
+  return setBinding(setBinding(settings, id, clockwiseKey, direction && clockwise.value),
+    id, counterclockwiseKey, direction && counterclockwise.value)
 }
 
 export function removeApp(settings: Settings, id: string) {
