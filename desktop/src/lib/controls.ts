@@ -18,16 +18,16 @@ export const express: Control[] = [83, 118, 153, 330, 365, 400].flatMap((y, row)
 )
 
 export const ringModes = [
-  { id: "zoom", label: "Canvas Zoom" },
-  { id: "brush", label: "Brush Size" },
-  { id: "scroll", label: "Page Scroll" },
+  { id: "zoom", label: "Canvas Zoom", actions: [{ value: "Plus", label: "Zoom in" }, { value: "Minus", label: "Zoom out" }] },
+  { id: "brush", label: "Brush Size", actions: [{ value: "RightBracket", label: "Increase size" }, { value: "LeftBracket", label: "Decrease size" }] },
+  { id: "scroll", label: "Page Scroll", actions: [{ value: "ScrollUp", label: "Scroll up" }, { value: "ScrollDown", label: "Scroll down" }] },
 ] as const
 
-export function ringDirections(mode: typeof ringModes[number]["id"]): Control[] {
-  return [
-    { id: `ring.${mode}.cw`, label: "Clockwise", mark: "↷", group: "touchRing", x: 100, y: 260 },
-    { id: `ring.${mode}.ccw`, label: "Counterclockwise", mark: "↶", group: "touchRing", x: 47, y: 224 },
-  ]
+export type RingMode = typeof ringModes[number]
+export type RingDirection = "normal" | "reverse"
+
+export function ringBindingKeys(mode: RingMode) {
+  return [`ring.${mode.id}.cw`, `ring.${mode.id}.ccw`] as const
 }
 
 export const softTargetLift = 5

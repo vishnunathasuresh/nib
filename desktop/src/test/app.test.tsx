@@ -14,7 +14,7 @@ test("the device map exposes named controls to the ui-sdk agent, including the m
   expect(entries.every(entry => entry.label)).toBe(true)
   expect(entries.map(entry => entry.label)).toEqual(expect.arrayContaining([
     "Enable remapping", "Device controls", "Press keys", "Touch ring", "Ring mode to edit",
-    "Edit Press key 12", "Edit Canvas Zoom Clockwise", "Edit Canvas Zoom Counterclockwise",
+    "Edit Press key 12", "Clockwise action",
   ]))
   expect(screen.getByRole("img", { name: "Center press cycles ring modes" })).toBeTruthy()
   expect(screen.queryByRole("button", { name: /center press/i })).toBeNull()
@@ -23,7 +23,7 @@ test("the device map exposes named controls to the ui-sdk agent, including the m
   expect(brush).toBeDefined()
   const modeResult = await agent.act({ steps: [{ ref: ringMode.ref, action: "setValue", args: [brush!.value] }] })
   expect(modeResult.ok, modeResult.error?.message).toBe(true)
-  expect(screen.getByRole("button", { name: "Edit Clockwise · RightBracket" })).toBeTruthy()
+  expect(screen.getByRole("combobox", { name: "Clockwise action" }).textContent).toContain("Increase size")
   const remapping = entries.find(entry => entry.label === "Enable remapping")!
   const action = remapping.actions.find(action => action === "setChecked" || action === "toggle")!
   const result = await agent.act({ steps: [{ ref: remapping.ref, action, args: action === "setChecked" ? [false] : [] }] })
@@ -31,7 +31,7 @@ test("the device map exposes named controls to the ui-sdk agent, including the m
   expect(screen.getByRole("switch", { name: "Enable remapping" }).getAttribute("aria-checked")).toBe("false")
 })
 
-test("ring tabs change only the bindings being edited and save per-profile overrides", async () => {
+test("the ring selector saves opposite directions together and respects per-profile inheritance", async () => {
   const user = userEvent.setup()
   const api = makePreviewApi()
   const save = vi.spyOn(api, "save")
@@ -42,25 +42,35 @@ test("ring tabs change only the bindings being edited and save per-profile overr
   zoom.focus()
   await user.keyboard("{ArrowRight}{Enter}")
   expect(screen.getByRole("tab", { name: "Brush Size" }).getAttribute("aria-selected")).toBe("true")
-  expect(screen.getByRole("button", { name: "Edit Counterclockwise · LeftBracket" })).toBeTruthy()
+  expect(screen.getByRole("status", { name: "Counterclockwise action" }).textContent).toContain("Decrease size")
   await user.keyboard("{ArrowRight}{Enter}")
-  expect(screen.getByRole("button", { name: "Edit Clockwise · Scroll up" })).toBeTruthy()
+  expect(screen.getByRole("combobox", { name: "Clockwise action" }).textContent).toContain("Scroll up")
   expect(screen.getByRole("button", { name: "Save changes" }).getAttribute("aria-disabled")).toBe("true")
   expect(save).not.toHaveBeenCalled()
 
   await user.click(screen.getByRole("button", { name: "Select krita profile" }))
-  await user.click(screen.getByRole("button", { name: "Edit Clockwise · Scroll up" }))
-  await user.click(screen.getByRole("button", { name: "Clear" }))
-  expect(screen.getByRole("button", { name: "Edit Clockwise · Unassigned" })).toBeTruthy()
+  const clockwise = screen.getByRole("combobox", { name: "Clockwise action" })
+  expect(screen.queryByRole("combobox", { name: "Counterclockwise action" })).toBeNull()
+  await user.click(clockwise)
+  await user.click(await screen.findByRole("option", { name: "Scroll down" }))
+  expect(clockwise.textContent).toContain("Scroll down")
+  expect(screen.getByRole("status", { name: "Counterclockwise action" }).textContent).toContain("Scroll up")
   await user.click(screen.getByRole("button", { name: "Save changes" }))
   await screen.findByText("Changes saved")
   const { settings } = await api.load()
-  expect(settings.apps?.krita.bindings?.["ring.scroll.cw"]).toBe("")
+  expect(settings.apps?.krita.bindings?.["ring.scroll.cw"]).toBe("ScrollDown")
+  expect(settings.apps?.krita.bindings?.["ring.scroll.ccw"]).toBe("ScrollUp")
   expect(settings.global?.bindings?.["ring.cw"]).toBe("ScrollUp")
   expect(settings.global?.bindings?.["ring.center"]).toBe("Space")
-  await user.click(screen.getByRole("button", { name: "Edit Clockwise · Unassigned" }))
-  await user.click(screen.getByRole("button", { name: "Remove override" }))
-  expect(screen.getByRole("button", { name: "Edit Clockwise · Scroll up" })).toBeTruthy()
+  await user.click(screen.getByRole("combobox", { name: "Clockwise action" }))
+  await user.click(await screen.findByRole("option", { name: "Use All apps" }))
+  expect(screen.getByRole("combobox", { name: "Clockwise action" }).textContent).toContain("Scroll up")
+  expect(screen.getByRole("status", { name: "Counterclockwise action" }).textContent).toContain("Scroll down")
+  await user.click(screen.getByRole("button", { name: "Save changes" }))
+  await screen.findByText("Changes saved")
+  const restored = (await api.load()).settings.apps?.krita.bindings
+  expect(restored?.["ring.scroll.cw"]).toBeUndefined()
+  expect(restored?.["ring.scroll.ccw"]).toBeUndefined()
 })
 
 test("tablet presence and filter status update independently on polling", async () => {

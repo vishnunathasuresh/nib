@@ -269,16 +269,21 @@ fieldset { min-inline-size: 0; }
 .group-control .choice { min-height: 29px; padding: 3px 7px; font-size: 12px; }
 
 .device-stage { display: flex; flex-direction: column; min-width: 0; }
-.ring-editor { border-block: 1px solid var(--border); padding-block: 8px; }
-.ring-editor > [data-slot="tabs"] { display: flex; flex-direction: column; gap: 5px; }
-.ring-editor-header { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 12px; }
+.ring-editor { border-block: 1px solid var(--border); padding-block: 12px; }
+.ring-editor > [data-slot="tabs"] { display: flex; flex-direction: column; gap: 12px; }
+.ring-editor-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .ring-mode-tabs { display: inline-flex; flex-wrap: wrap; padding: 2px; gap: 2px; border-radius: 6px; background: var(--muted); }
-.ring-mode-tabs button { padding: 3px 8px; border-radius: 4px; color: var(--muted-foreground); font-size: 12px; font-weight: 620; }
+.ring-mode-tabs button { padding: 5px 8px; border-radius: 4px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
 .ring-mode-tabs button:hover { color: var(--foreground); }
-.ring-mode-tabs button[aria-selected="true"] { background: var(--background); color: var(--primary); box-shadow: 0 1px 3px #17233224; }
-.ring-binding-row { display: flex; flex-wrap: wrap; gap: 5px; }
-.ring-binding-row .binding-card { flex: 1 1 180px; max-width: 250px; }
-.ring-binding-row .binding-card-value { margin-inline-start: auto; }
+.ring-mode-tabs button[aria-selected="true"] { background: var(--background); color: var(--primary); }
+.ring-direction { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: 13px; }
+.ring-direction-choice { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; align-items: center; }
+.ring-direction-choice > span, .ring-direction-result, .ring-center-hint { display: flex; align-items: center; gap: 6px; }
+.ring-direction-choice svg, .ring-direction-result svg, .ring-center-hint svg { flex: none; width: 14px; height: 14px; }
+.ring-direction-choice .choice { width: 148px; }
+.ring-direction-result { min-height: 32px; min-width: 0; color: var(--muted-foreground); }
+.ring-direction-result strong { max-width: 180px; overflow: hidden; color: var(--foreground); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ring-center-hint { margin-top: 8px; color: var(--muted-foreground); font-size: 12px; }
 .stage-scene { position: relative; width: 100%; container-type: inline-size; align-self: center; }
 .tablet-scene { --photo-offset: 0cqw; aspect-ratio: 986 / 566; max-width: 980px; }
 .tablet-photo {
