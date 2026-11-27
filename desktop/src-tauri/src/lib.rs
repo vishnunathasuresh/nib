@@ -1,4 +1,5 @@
 mod device;
+mod driver_plugins;
 mod settings;
 
 use std::sync::{Arc, Mutex};
@@ -29,6 +30,7 @@ impl Serialize for AppError {
 #[derive(Default)]
 pub struct AppState {
     save_lock: Arc<Mutex<()>>,
+    driver_plugins_lock: Arc<Mutex<()>>,
 }
 
 #[tauri::command]
@@ -62,14 +64,69 @@ async fn get_device_status() -> device::DeviceStatus {
         .unwrap_or_default()
 }
 
+#[tauri::command]
+async fn list_driver_plugins(
+    state: State<'_, AppState>,
+) -> Result<driver_plugins::DriverPluginSnapshot, AppError> {
+    let lock = Arc::clone(&state.driver_plugins_lock);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock
+            .lock()
+            .map_err(|_| AppError::Message("driver plugin lock is poisoned".to_string()))?;
+        driver_plugins::list_driver_plugins()
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("driver plugin list task failed: {error}")))?
+}
+
+#[tauri::command]
+async fn set_driver_plugins(
+    state: State<'_, AppState>,
+    changes: Vec<driver_plugins::DriverPluginChange>,
+) -> Result<driver_plugins::DriverPluginSnapshot, AppError> {
+    let lock = Arc::clone(&state.driver_plugins_lock);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock
+            .lock()
+            .map_err(|_| AppError::Message("driver plugin lock is poisoned".to_string()))?;
+        driver_plugins::set_driver_plugins(&changes)
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("driver plugin update task failed: {error}")))?
+}
+
+#[tauri::command]
+async fn install_driver_plugin(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<driver_plugins::DriverPluginSnapshot>, AppError> {
+    let Some(path) = driver_plugins::pick_plugin_archive(&app).await? else {
+        return Ok(None);
+    };
+
+    let lock = Arc::clone(&state.driver_plugins_lock);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock
+            .lock()
+            .map_err(|_| AppError::Message("driver plugin lock is poisoned".to_string()))?;
+        driver_plugins::install_driver_plugin(&path)
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("driver plugin install task failed: {error}")))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             load_settings,
             save_settings,
-            get_device_status
+            get_device_status,
+            list_driver_plugins,
+            set_driver_plugins,
+            install_driver_plugin
         ])
         .run(tauri::generate_context!())
         .expect("error while running HS610 Controls");
