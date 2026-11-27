@@ -1,0 +1,13 @@
+{
+  "scripts": [
+    {
+      "id": "run-hs610-desktop",
+      "name": "Run HS610 Controls",
+      "command": "cd desktop && npm run tauri dev",
+      "icon": "play",
+      "runOnWorktreeCreate": false,
+      "async": false,
+      "runOnSettle": false
+    }
+  ]
+}
