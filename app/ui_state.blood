@@ -9,6 +9,13 @@ pub enum WorkspaceTab {
     Plugins
 }
 
+@derive(Eq, Show, Copy)
+pub enum PluginSubView {
+    Installed
+    Discover
+    Pipeline
+}
+
 @derive(Eq, Show)
 pub struct AreaConfig {
     pub area_mode: str = "Full Area"
@@ -16,6 +23,7 @@ pub struct AreaConfig {
     pub lock_aspect_ratio: bool = true
     pub clipping: bool = true
     pub area_limiting: bool = false
+    pub avoid_soft_keys: bool = true
     pub output_mode: str = "Absolute Mode"
     pub display_index: i64 = 0
     pub displays: Vec<str> = ["Primary Display"]
@@ -38,6 +46,7 @@ pub struct BindingEditorState {
     pub control_mark: str = ""
     pub group: ControlGroup = .PressKeys
     pub listening: bool = true
+    pub manual_focused: bool = false
     pub manual_text: str = ""
     pub manual_error: str = ""
     pub capture_hint: str = ""
@@ -61,6 +70,7 @@ pub struct AppState {
     pub devices: Vec<DeviceSpec> = []
     pub active_device_ix: u64 = 0u64
     pub device_menu_open: bool = false
+    pub sidebar_open: bool = true
     pub settings_path: str = ""
     pub saved: Settings = default_settings()
     pub saved_revision: str = ""
@@ -76,12 +86,30 @@ pub struct AppState {
     pub plugin_changes: Vec<DriverPluginChange> = []
     pub plugin_notice: str = ""
     pub plugin_error: str = ""
+    pub plugin_subview: PluginSubView = .Installed
+    pub plugin_catalog: Option<PluginCatalog> = .None
+    pub plugin_search: str = ""
+    pub text_input_focused: bool = false
+    pub plugin_category: str = "All"
+    pub plugin_active_config: Option<PluginConfigSchema> = .None
+    pub plugin_active_registry: Option<RegistryPlugin> = .None
+    pub plugin_details_open: bool = false
+    pub plugin_copy_notice: str = ""
     pub area: AreaConfig = AreaConfig {}
     pub error: str = ""
     pub notice: str = ""
     pub toast: str = ""
     pub demo_mode: bool = false
     pub floating_panel: bool = true
+    pub gamma_dragging: bool = false
+    pub area_dragging: bool = false
+    pub area_loaded: bool = false
+    pub area_draw_mode: bool = false
+    pub area_resize_mode: bool = false
+    pub area_drag_anchor_x: f64 = 0.0
+    pub area_drag_anchor_y: f64 = 0.0
+    pub area_grab_dx: f64 = 0.0
+    pub area_grab_dy: f64 = 0.0
     pub tablet_img: ui.ImageId = ui.ImageId.none()
     pub pen_img: ui.ImageId = ui.ImageId.none()
     pub screen_img: ui.ImageId = ui.ImageId.none()
@@ -97,6 +125,7 @@ pub enum Msg {
     SelectDevice { ix: u64 }
     ToggleDeviceMenu
     CloseDeviceMenu
+    ToggleSidebar
     RefreshDevices
     SelectTab { tab: WorkspaceTab }
     SelectProfile { id: Option<str> }
@@ -114,8 +143,10 @@ pub enum Msg {
     CaptureShortcut { shortcut: str }
     SetBindingValue { value: Option<str> }
     ManualBindingChange { text: str }
+    BindingManualFocus { focused: bool }
     SubmitManualBinding
     SetGamma { gamma: f64 }
+    SetGammaDrag { active: bool, gamma: f64 }
     ResetGamma
     ToggleSoftZones
     SetSoftZoneHeight { height: f64 }
@@ -132,12 +163,34 @@ pub enum Msg {
     ApplyPluginChanges
     EnableRequiredFilter
     UninstallPlugin { package_name: str }
+    SelectPluginSubView { view: PluginSubView }
+    PluginSearchChange { text: str }
+    TextInputFocusChange { focused: bool }
+    SelectPluginCategory { category: str }
+    RefreshCatalog
+    InstallRegistryPlugin { id: str }
+    UpdateRegistryPlugin { id: str }
+    ReinstallRegistryPlugin { id: str }
+    UpdateAllPlugins
+    OpenPluginConfig { kind: DriverPluginKind, id: str, name: str }
+    OpenRegistryPluginDetail { id: str }
+    ClosePluginConfig
+    TogglePluginDetails
+    UpdatePluginParam { property: str, value: str }
+    SavePluginConfig
+    ResetPluginConfig
+    CopyAgentPrompt
     SetRotation { degrees: i64 }
     SetAreaMode { mode: str }
+    StartAreaDrag { x: f64, y: f64, draw_new: bool, resize_ax: f64, resize_ay: f64, is_resize: bool }
+    UpdateAreaDrag { x: f64, y: f64 }
+    EndAreaDrag
+    CenterArea
     AdjustAreaScale { scale_pct: i64 }
     ToggleAspectLock
     ToggleClipping
     ToggleAreaLimiting
+    ToggleAvoidSoftKeys
     SetOutputMode { mode: str }
     SelectDisplay { index: i64 }
     ApplyAreaSettings
@@ -146,6 +199,16 @@ pub enum Msg {
     CloseInstallZip
     InstallZipFieldChange { text: str }
     SubmitInstallZip
+}
+
+pub fn track_text_input_focus(mut v: ui.View<Msg>) {
+    v.on_input_masked(ui.InputMask.focus_change()) { move ev =>
+        match ev.kind {
+            .Focus => .Send(Msg.TextInputFocusChange { focused: true })
+            .Blur => .Send(Msg.TextInputFocusChange { focused: false })
+            _ => .Pass
+        }
+    }
 }
 
 pub fn active_device(s: AppState) -> DeviceSpec {

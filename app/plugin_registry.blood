@@ -1,0 +1,635 @@
+namespace tablet_controls
+
+@derive(Eq, Show, Copy)
+pub enum PluginStatus {
+    Installed
+    Available
+    Outdated
+    Incompatible
+    External
+}
+
+@derive(Eq, Show, Copy)
+pub enum PluginPlatform {
+    Linux
+    MacOS
+    Windows
+}
+
+pub fn current_plugin_platform() -> PluginPlatform {
+    match std.os.target_os() {
+        0u8 => .Linux
+        1u8 => .MacOS
+        _ => .Windows
+    }
+}
+
+@derive(Eq, Show)
+pub struct RegistryPlugin {
+    pub id: str
+    pub name: str
+    pub owner: str
+    pub description: str
+    pub version: str
+    pub installed_version: str
+    pub supported_driver_version: str
+    pub max_supported_driver_version: str
+    pub repository_url: str
+    pub download_url: str
+    pub wiki_url: str
+    pub sha256: str
+    pub license_id: str
+    pub category: str
+    pub status: PluginStatus
+    pub compatible: bool
+    pub incompatible_reason: str
+    pub release_notes_url: str
+    pub package_folder: str
+}
+
+@derive(Eq, Show)
+pub struct PluginCatalog {
+    pub otd_version: str
+    pub plugins: Vec<RegistryPlugin>
+    pub fetched_from_cache: bool
+    pub last_error: str
+}
+
+@derive(Eq, Show)
+pub struct InstalledMeta {
+    pub package_folder: str
+    pub registry_id: str
+    pub version: str
+    pub repository_url: str
+    pub sha256: str
+}
+
+priv fn registry_config_dir() -> str needs { std.sys.Env } {
+    if std.os.target_os() == 2u8 { return "${std.sys.Env.var_non_empty("APPDATA") ?? "."}\\Nib" }
+    if std.os.target_os() == 1u8 { return "${std.sys.Env.var_non_empty("HOME") ?? "."}/Library/Application Support/Nib" }
+    "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"}/nib"
+}
+
+pub fn installed_meta_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let sep = if std.os.target_os() == 2u8 { "\\" } else { "/" }
+    "${registry_config_dir()}${sep}nib-plugin-meta.json"
+}
+
+pub fn serialize_installed_meta_json(metas: Vec<InstalledMeta>) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    out.push_str("[\n")
+    for i in 0..metas.len() {
+        if i > 0u64 { out.push_str(",\n") }
+        let m = metas[i]
+        out.push_str("  {\"package_folder\":${registry_json_quote(m.package_folder)},\"registry_id\":${registry_json_quote(m.registry_id)},\"version\":${registry_json_quote(m.version)},\"repository_url\":${registry_json_quote(m.repository_url)},\"sha256\":${registry_json_quote(m.sha256)}}")
+    }
+    out.push_str("\n]\n")
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "[]\n" }
+}
+
+pub fn parse_installed_meta_json(raw: str) -> Vec<InstalledMeta> {
+    let bytes = std.bytes.of_str(raw)
+    let root = std.json.Cursor.new(bytes.view_of())
+    let out: Vec<InstalledMeta> = []
+    let entries = root
+    while (entries.next_elem() catch { _ => .None }) is .Some(item) {
+        out.push(InstalledMeta {
+            package_folder: item.str_or("package_folder", "") catch { _ => "" },
+            registry_id: item.str_or("registry_id", "") catch { _ => "" },
+            version: item.str_or("version", "") catch { _ => "" },
+            repository_url: item.str_or("repository_url", "") catch { _ => "" },
+            sha256: item.str_or("sha256", "") catch { _ => "" },
+        })
+    }
+    out
+}
+
+pub fn load_installed_meta() -> Vec<InstalledMeta> needs { std.sys.Env, std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(installed_meta_path()) catch { _ => return [] }
+    parse_installed_meta_json(raw)
+}
+
+pub fn save_installed_meta(metas: Vec<InstalledMeta>) -> Result<(), str> needs { std.sys.Env, std.sys.Fs } {
+    let dir = registry_config_dir()
+    std.sys.Fs.make_dir_all(dir) catch { _ => return .Err("Could not create Nib configuration directory.") }
+    std.sys.Fs.write_atomic(installed_meta_path(), std.bytes.of_str(serialize_installed_meta_json(metas)).view_of()) catch { _ => return .Err("Could not save installed plugin metadata.") }
+    .Ok(())
+}
+
+priv fn registry_json_quote(value: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(value.len() + 2u64)
+    out.push_byte(34u8)
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == 34u8 { out.push_str("\\\"") }
+        else if b == 92u8 { out.push_str("\\\\") }
+        else if b == 10u8 { out.push_str("\\n") }
+        else if b == 13u8 { out.push_str("\\r") }
+        else if b == 9u8 { out.push_str("\\t") }
+        else { out.push_byte(b) }
+    }
+    out.push_byte(34u8)
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "\"\"" }
+}
+
+priv fn registry_status_name(status: PluginStatus) -> str {
+    match status {
+        .Installed => "Installed"
+        .Available => "Available"
+        .Outdated => "Outdated"
+        .Incompatible => "Incompatible"
+        .External => "External"
+    }
+}
+
+priv fn parse_registry_status(value: str) -> PluginStatus {
+    match value {
+        "Installed" => .Installed
+        "Outdated" => .Outdated
+        "Incompatible" => .Incompatible
+        "External" => .External
+        _ => .Available
+    }
+}
+
+pub fn serialize_plugin_catalog_json(catalog: PluginCatalog) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("{\"otd_version\":${registry_json_quote(catalog.otd_version)},\"plugins\":[")
+    for i in 0..catalog.plugins.len() {
+        if i > 0u64 { out.push_byte(44u8) }
+        let p = catalog.plugins[i]
+        out.push_str("{\"id\":${registry_json_quote(p.id)},\"name\":${registry_json_quote(p.name)},\"owner\":${registry_json_quote(p.owner)},\"description\":${registry_json_quote(p.description)},\"version\":${registry_json_quote(p.version)},\"installed_version\":${registry_json_quote(p.installed_version)},\"supported_driver_version\":${registry_json_quote(p.supported_driver_version)},\"max_supported_driver_version\":${registry_json_quote(p.max_supported_driver_version)},\"repository_url\":${registry_json_quote(p.repository_url)},\"download_url\":${registry_json_quote(p.download_url)},\"wiki_url\":${registry_json_quote(p.wiki_url)},\"sha256\":${registry_json_quote(p.sha256)},\"license_id\":${registry_json_quote(p.license_id)},\"category\":${registry_json_quote(p.category)},\"status\":${registry_json_quote(registry_status_name(p.status))},\"compatible\":${if p.compatible { "true" } else { "false" }},\"incompatible_reason\":${registry_json_quote(p.incompatible_reason)},\"release_notes_url\":${registry_json_quote(p.release_notes_url)},\"package_folder\":${registry_json_quote(p.package_folder)}}")
+    }
+    out.push_str("]}\n")
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "{}\n" }
+}
+
+pub fn parse_plugin_catalog_json(raw: str) -> Option<PluginCatalog> {
+    let bytes = std.bytes.of_str(raw)
+    let root = std.json.Cursor.new(bytes.view_of())
+    let otd_version = root.str_or("otd_version", "") catch { _ => "" }
+    let plugins: Vec<RegistryPlugin> = []
+    let entries = root.opt_field("plugins") catch { _ => .None }
+    if entries is .Some(items) {
+        let items = items
+        while (items.next_elem() catch { _ => .None }) is .Some(item) {
+            let name = item.str_or("name", "") catch { _ => "" }
+            if name.is_empty() { continue }
+            plugins.push(RegistryPlugin {
+                id: item.str_or("id", "") catch { _ => "" }, name,
+                owner: item.str_or("owner", "") catch { _ => "" }, description: item.str_or("description", "") catch { _ => "" },
+                version: item.str_or("version", "") catch { _ => "" }, installed_version: item.str_or("installed_version", "") catch { _ => "" },
+                supported_driver_version: item.str_or("supported_driver_version", "") catch { _ => "" }, max_supported_driver_version: item.str_or("max_supported_driver_version", "") catch { _ => "" },
+                repository_url: item.str_or("repository_url", "") catch { _ => "" }, download_url: item.str_or("download_url", "") catch { _ => "" }, wiki_url: item.str_or("wiki_url", "") catch { _ => "" },
+                sha256: item.str_or("sha256", "") catch { _ => "" }, license_id: item.str_or("license_id", "") catch { _ => "" }, category: item.str_or("category", "Filters") catch { _ => "Filters" },
+                status: parse_registry_status(item.str_or("status", "Available") catch { _ => "Available" }), compatible: item.bool_or("compatible", true) catch { _ => true },
+                incompatible_reason: item.str_or("incompatible_reason", "") catch { _ => "" }, release_notes_url: item.str_or("release_notes_url", "") catch { _ => "" }, package_folder: item.str_or("package_folder", "") catch { _ => "" },
+            })
+        }
+    }
+    .Some(PluginCatalog { otd_version, plugins, fetched_from_cache: true, last_error: "" })
+}
+
+pub fn compare_versions(a: str, b: str) -> i64 {
+    let aa = a.trim().split(".")
+    let bb = b.trim().split(".")
+    let n = if aa.len() > bb.len() { aa.len() } else { bb.len() }
+    for i in 0..n {
+        let av = if i < aa.len() { parse_version_part(aa[i]) } else { 0u64 }
+        let bv = if i < bb.len() { parse_version_part(bb[i]) } else { 0u64 }
+        if av < bv { return -1i64 }
+        if av > bv { return 1i64 }
+    }
+    0i64
+}
+
+priv fn parse_version_part(part: str) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..part.len() {
+        let b = part.byte(i)
+        if b < 48u8 || b > 57u8 { return n }
+        n = n * 10u64 + (b - 48u8).to_u64()
+    }
+    n
+}
+
+pub fn is_driver_compatible(otd_version: str, min_ver: str, max_ver: str) -> (bool, str) {
+    if !min_ver.is_empty() && compare_versions(otd_version, min_ver) < 0 {
+        return (false, "Requires OpenTabletDriver $min_ver or newer.")
+    }
+    if !max_ver.is_empty() && compare_versions(otd_version, max_ver) > 0 {
+        return (false, "Supports OpenTabletDriver up to $max_ver.")
+    }
+    (true, "")
+}
+
+pub fn classify_plugin_category(name: str, desc: str) -> str {
+    let s = ascii_lower("$name $desc")
+    if s.contains("smooth") || s.contains("stabiliz") { "Smoothing" }
+    else if s.contains("pressure") || s.contains("curve") { "Pressure" }
+    else if s.contains("area") || s.contains("mapping") || s.contains("radial") { "Area & Mapping" }
+    else if s.contains("binding") || s.contains("shortcut") || s.contains("keybind") { "Bindings" }
+    else if s.contains("tool") || s.contains("utility") { "Tools" }
+    else { "Filters" }
+}
+
+pub fn parse_registry_plugin_json(json_text: str, id_hint: str) -> Result<RegistryPlugin, str> {
+    let bytes = std.bytes.of_str(json_text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let name = c.str_or("Name", "") catch { _ => "" }
+    if name.is_empty() { return .Err("Registry entry has no Name.") }
+    let owner = c.str_or("Owner", "") catch { _ => "" }
+    let description = c.str_or("Description", "") catch { _ => "" }
+    let version = c.str_or("PluginVersion", "") catch { _ => "" }
+    let supported = c.str_or("SupportedDriverVersion", "") catch { _ => "" }
+    let max_supported = c.str_or("MaxSupportedDriverVersion", "") catch { _ => "" }
+    let repo = c.str_or("RepositoryUrl", "") catch { _ => "" }
+    let download = c.str_or("DownloadUrl", "") catch { _ => "" }
+    let wiki = c.str_or("WikiUrl", "") catch { _ => "" }
+    let sha = c.str_or("SHA256", "") catch { _ => "" }
+    let license = c.str_or("LicenseIdentifier", "") catch { _ => "" }
+    .Ok(RegistryPlugin {
+        id: if id_hint.is_empty() { "$owner/$name" } else { id_hint.clone() }, name, owner,
+        description, version, installed_version: "", supported_driver_version: supported,
+        max_supported_driver_version: max_supported, repository_url: repo, download_url: download,
+        wiki_url: wiki.clone(), sha256: sha, license_id: license,
+        category: classify_plugin_category(name, description), status: .Available,
+        compatible: true, incompatible_reason: "", release_notes_url: wiki.clone(), package_folder: "",
+    })
+}
+
+pub fn filter_registry_plugins(plugins: Vec<RegistryPlugin>, query: str, category: str, status_filter: str) -> Vec<RegistryPlugin> {
+    let out: Vec<RegistryPlugin> = []
+    let q = ascii_lower(query.trim())
+    for i in 0..plugins.len() {
+        let p = plugins[i]
+        let hay = ascii_lower("${p.name} ${p.owner} ${p.description}")
+        if !q.is_empty() && !hay.contains(q) { continue }
+        if !category.is_empty() && category != "All" && p.category != category { continue }
+        if !status_filter.is_empty() && status_filter != "All" && !status_matches(p.status, status_filter) { continue }
+        out.push(p.clone())
+    }
+    out
+}
+
+priv fn status_matches(status: PluginStatus, filter: str) -> bool {
+    match status {
+        .Installed => filter == "Installed"
+        .Available => filter == "Available"
+        .Outdated => filter == "Outdated"
+        .Incompatible => filter == "Incompatible"
+        .External => filter == "External"
+    }
+}
+
+pub fn reconcile_catalog_with_installed(mut catalog: Vec<RegistryPlugin>, installed_pkgs: Vec<str>, metas: Vec<InstalledMeta>, otd_version: str) -> Vec<RegistryPlugin> {
+    for i in 0..catalog.len() {
+        let p = catalog[i].clone()
+        let (ok, why) = is_driver_compatible(otd_version, p.supported_driver_version, p.max_supported_driver_version)
+        catalog[i].compatible = ok
+        catalog[i].incompatible_reason = why
+        catalog[i].status = if ok { .Available } else { .Incompatible }
+        for j in 0..metas.len() {
+            if metas[j].registry_id == p.id {
+                catalog[i].package_folder = metas[j].package_folder.clone()
+                catalog[i].installed_version = metas[j].version.clone()
+                catalog[i].status = if !ok { .Incompatible } else if compare_versions(p.version, metas[j].version) > 0 { .Outdated } else { .Installed }
+            }
+        }
+        if catalog[i].package_folder.is_empty() {
+            for j in 0..installed_pkgs.len() {
+                if ascii_lower(installed_pkgs[j]).contains(ascii_lower(p.name)) {
+                    catalog[i].package_folder = installed_pkgs[j].clone()
+                    catalog[i].status = .External
+                }
+            }
+        }
+    }
+    catalog.clone()
+}
+
+priv fn run_plugin_cmd(prog: str, args: Vec<str>, timeout_ms: u64) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd = std.sys.command(prog)
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i]) }
+    std.sys.timeout(mut cmd, timeout_ms * 1000000u64)
+    let out = std.sys.Process.run(cmd) catch { _ => return .None }
+    .Some(out)
+}
+
+priv fn plugin_cmd_ok(o: std.sys.Output) -> bool { !o.timed_out && o.status == std.sys.Exit.Code { code: 0u8 } }
+
+pub fn get_otd_version() -> str needs { std.sys.Process } {
+    match run_plugin_cmd("otd", ["--version"], 3000u64) {
+        .Some(o) if plugin_cmd_ok(o) => o.stdout.trim()
+        _ => "unknown"
+    }
+}
+
+pub fn demo_plugin_catalog(otd_version: str) -> PluginCatalog {
+    let base_repo = "https://github.com/OpenTabletDriver/Plugin-Repository"
+    let plugins: Vec<RegistryPlugin> = [
+        RegistryPlugin {
+            id: "AbstractQbit/RadialFollow", name: "Radial Follow Smoothing", owner: "AbstractQbit",
+            description: "Smooths cursor jitter while keeping large strokes responsive.", version: "0.3.0.0", installed_version: "",
+            supported_driver_version: "0.6.0.0", max_supported_driver_version: "",
+            repository_url: "https://github.com/AbstractQbit/AbstractOTDPlugins",
+            download_url: "https://github.com/AbstractQbit/AbstractOTDPlugins/releases/download/0.3.0/RadialFollow.zip",
+            wiki_url: "https://github.com/AbstractQbit/AbstractOTDPlugins/blob/0.3.0/RadialFollow/README.md",
+            sha256: "d3f5b0200015e6e90948ee5d7870742ac28d82922cc745e9f1f78527e59f8160", license_id: "GPL-3.0-only",
+            category: "Smoothing", status: .Available, compatible: true, incompatible_reason: "",
+            release_notes_url: "https://github.com/AbstractQbit/AbstractOTDPlugins/releases", package_folder: "",
+        },
+        RegistryPlugin {
+            id: "AbstractQbit/BezierInterpolator", name: "Bezier Interpolator", owner: "AbstractQbit",
+            description: "Sub-frame curve interpolation for smoother pen lines on high-Hz displays.", version: "0.3.0.0", installed_version: "",
+            supported_driver_version: "0.6.0.0", max_supported_driver_version: "",
+            repository_url: "https://github.com/AbstractQbit/AbstractOTDPlugins", download_url: "",
+            wiki_url: base_repo.clone(), sha256: "", license_id: "GPL-3.0-only",
+            category: "Smoothing", status: .Available, compatible: true, incompatible_reason: "",
+            release_notes_url: "https://github.com/AbstractQbit/AbstractOTDPlugins/releases", package_folder: "",
+        },
+        RegistryPlugin {
+            id: "Kuuuube/Circular_Area", name: "Circular Area", owner: "Kuuuube",
+            description: "Restricts active input to an elliptical or circular region.", version: "1.0.0.0", installed_version: "",
+            supported_driver_version: "0.6.0.0", max_supported_driver_version: "",
+            repository_url: "https://github.com/Kuuuube/Circular_Area", download_url: "",
+            wiki_url: base_repo.clone(), sha256: "", license_id: "GPL-3.0-only",
+            category: "Area & Mapping", status: .Available, compatible: true, incompatible_reason: "",
+            release_notes_url: base_repo.clone(), package_folder: "",
+        },
+        RegistryPlugin {
+            id: "Kuuuube/Flip_Axes", name: "Flip Axes", owner: "Kuuuube",
+            description: "Mirror horizontal or vertical tablet input axes.", version: "1.0.0.0", installed_version: "",
+            supported_driver_version: "0.6.0.0", max_supported_driver_version: "",
+            repository_url: "https://github.com/Kuuuube/Flip_Axes", download_url: "",
+            wiki_url: base_repo.clone(), sha256: "", license_id: "GPL-3.0-only",
+            category: "Area & Mapping", status: .Available, compatible: true, incompatible_reason: "",
+            release_notes_url: base_repo.clone(), package_folder: "",
+        },
+        RegistryPlugin {
+            id: "Kuuuube/Hover_Distance_Limiter", name: "Hover Distance Limiter", owner: "Kuuuube",
+            description: "Ignore accidental cursor movement when hovering high above the tablet.", version: "1.0.0.0", installed_version: "",
+            supported_driver_version: "0.6.0.0", max_supported_driver_version: "",
+            repository_url: "https://github.com/Kuuuube/Hover_Distance_Limiter", download_url: "",
+            wiki_url: base_repo.clone(), sha256: "", license_id: "GPL-3.0-only",
+            category: "Tools", status: .Available, compatible: true, incompatible_reason: "",
+            release_notes_url: base_repo.clone(), package_folder: "",
+        },
+        RegistryPlugin {
+            id: "Kuuuube/Tablet_Debounce", name: "Tablet Debounce", owner: "Kuuuube",
+            description: "Filters out duplicate reports and button chatter from noisy hardware.", version: "1.0.0.0", installed_version: "",
+            supported_driver_version: "0.6.0.0", max_supported_driver_version: "",
+            repository_url: "https://github.com/Kuuuube/Tablet_Debounce", download_url: "",
+            wiki_url: base_repo.clone(), sha256: "", license_id: "GPL-3.0-only",
+            category: "Tools", status: .Available, compatible: true, incompatible_reason: "",
+            release_notes_url: base_repo, package_folder: "",
+        },
+    ]
+    PluginCatalog { otd_version: otd_version.clone(), plugins, fetched_from_cache: true, last_error: "" }
+}
+
+pub fn load_cached_or_curated_catalog(installed_pkgs: Vec<str>) -> PluginCatalog needs { std.sys.Env, std.sys.Fs } {
+    let cache_dir = if std.os.target_os() == 2u8 { "${std.sys.Env.var("LOCALAPPDATA") ?? "."}\\Nib\\Cache" } else { "${std.sys.Env.var("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.cache"}/nib" }
+    let cache_path = if std.os.target_os() == 2u8 { "$cache_dir\\plugin-catalog.json" } else { "$cache_dir/plugin-catalog.json" }
+    if (std.sys.Fs.exists(cache_path) catch { _ => false }) {
+        let raw = std.sys.Fs.read_text(cache_path) catch { _ => "" }
+        if !raw.is_empty() {
+            if parse_plugin_catalog_json(raw) is .Some(cached) {
+                let plugins = reconcile_catalog_with_installed(mut cached.plugins, installed_pkgs, load_installed_meta(), cached.otd_version)
+                return PluginCatalog { otd_version: cached.otd_version, plugins, fetched_from_cache: true, last_error: "" }
+            }
+        }
+    }
+    let curated = demo_plugin_catalog("0.6.8")
+    let plugins = reconcile_catalog_with_installed(mut curated.plugins, installed_pkgs, load_installed_meta(), curated.otd_version)
+    PluginCatalog { otd_version: curated.otd_version, plugins, fetched_from_cache: true, last_error: "" }
+}
+
+pub fn fetch_plugin_catalog(installed_pkgs: Vec<str>, force_refresh: bool) -> Result<PluginCatalog, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let v = get_otd_version()
+    let cache_dir = if std.os.target_os() == 2u8 { "${std.sys.Env.var("LOCALAPPDATA") ?? "."}\\Nib\\Cache" } else { "${std.sys.Env.var("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.cache"}/nib" }
+    let _ = std.sys.Fs.make_dir_all(cache_dir) catch { _ => () }
+    let cache_path = if std.os.target_os() == 2u8 { "$cache_dir\\plugin-catalog.json" } else { "$cache_dir/plugin-catalog.json" }
+    if !force_refresh && (std.sys.Fs.exists(cache_path) catch { _ => false }) {
+        let raw = std.sys.Fs.read_text(cache_path) catch { _ => "" }
+        if !raw.is_empty() {
+            match parse_plugin_catalog_json(raw) {
+                .Some(cached) => {
+                    let plugins = reconcile_catalog_with_installed(mut cached.plugins, installed_pkgs, load_installed_meta(), v)
+                    return .Ok(PluginCatalog { otd_version: cached.otd_version, plugins, fetched_from_cache: true, last_error: "" })
+                }
+                .None => ()
+            }
+        }
+    }
+    let tree_url = "https://api.github.com/repos/OpenTabletDriver/Plugin-Repository/git/trees/master?recursive=1"
+    let tmp = "$cache_path.tmp"
+    defer { let _ = std.sys.Fs.remove(tmp) catch { _ => () } }
+    match run_plugin_cmd("curl", ["-fsSL", "-o", tmp.clone(), tree_url], 15000u64) {
+        .Some(o) if plugin_cmd_ok(o) => {
+            let body = std.sys.Fs.read_text(tmp) catch { _ => return .Err("Could not read registry response.") }
+            let root_bytes = std.bytes.of_str(body)
+            let root = std.json.Cursor.new(root_bytes.view_of())
+            let entries = root.opt_field("tree") catch { _ => .None }
+            let paths: Vec<str> = []
+            if entries is .Some(tree) {
+                let it = tree
+                while paths.len() < 24u64 && (it.next_elem() catch { _ => .None }) is .Some(entry) {
+                    let path = entry.str_or("path", "") catch { _ => "" }
+                    if !path.starts_with("Repository/0.6.") || !path.ends_with(".json") { continue }
+                    paths.push(path)
+                }
+            }
+            let plugins: Vec<RegistryPlugin> = []
+            let seen: Vec<str> = []
+            if !paths.is_empty() {
+                let curl_args: Vec<str> = ["-fsSL", "--parallel", "--parallel-max", "10", "--max-time", "8"]
+                for i in 0..paths.len() {
+                    let raw_url = "https://raw.githubusercontent.com/OpenTabletDriver/Plugin-Repository/master/${paths[i]}"
+                    let meta_tmp = "$tmp.meta-$i"
+                    curl_args.push("-o")
+                    curl_args.push(meta_tmp)
+                    curl_args.push(raw_url)
+                }
+                let _ = run_plugin_cmd("curl", curl_args, 15000u64)
+                for i in 0..paths.len() {
+                    let path = paths[i]
+                    let meta_tmp = "$tmp.meta-$i"
+                    defer { let _ = std.sys.Fs.remove(meta_tmp) catch { _ => () } }
+                    let meta_json = std.sys.Fs.read_text(meta_tmp) catch { _ => continue }
+                    match parse_registry_plugin_json(meta_json, path) {
+                        .Ok(p) => {
+                            let key = ascii_lower("${p.owner}/${p.name}")
+                            let duplicate_ix: Option<u64> = .None
+                            for j in 0..plugins.len() { if ascii_lower("${plugins[j].owner}/${plugins[j].name}") == key { duplicate_ix = .Some(j); break } }
+                            if duplicate_ix is .Some(ix) {
+                                if compare_versions(p.supported_driver_version, plugins[ix].supported_driver_version) > 0 { plugins[ix] = p }
+                            } else if !seen.contains(key) {
+                                seen.push(key)
+                                plugins.push(p)
+                            }
+                        }
+                        _ => ()
+                    }
+                }
+            }
+            let reconciled = reconcile_catalog_with_installed(mut plugins, installed_pkgs, [], v)
+            let catalog = PluginCatalog { otd_version: v, plugins: reconciled, fetched_from_cache: false, last_error: "" }
+            let _ = std.sys.Fs.write_atomic(cache_path, std.bytes.of_str(serialize_plugin_catalog_json(catalog)).view_of()) catch { _ => () }
+            .Ok(catalog)
+        }
+        _ => {
+            if (std.sys.Fs.exists(cache_path) catch { _ => false }) {
+                let cached_raw = std.sys.Fs.read_text(cache_path) catch { _ => "" }
+                match parse_plugin_catalog_json(cached_raw) {
+                    .Some(cached) => {
+                        let plugins = reconcile_catalog_with_installed(mut cached.plugins, installed_pkgs, load_installed_meta(), v)
+                        .Ok(PluginCatalog { otd_version: cached.otd_version, plugins, fetched_from_cache: true, last_error: "Offline; using cached plugin catalog." })
+                    }
+                    .None => .Err("Cached plugin catalog is invalid and the registry is offline.")
+                }
+            }
+            else { .Err("Could not fetch the OpenTabletDriver plugin registry.") }
+        }
+    }
+}
+
+pub fn verify_file_sha256(path: str, expected_hex: str) -> Result<bool, str> needs { std.sys.Process } {
+    if expected_hex.is_empty() { return .Ok(true) }
+    let args: Vec<str> = if std.os.target_os() == 1u8 { ["-a", "256", path.clone()] } else { [path.clone()] }
+    let prog = if std.os.target_os() == 1u8 { "shasum" } else if std.os.target_os() == 2u8 { "powershell" } else { "sha256sum" }
+    let final_args: Vec<str> = if std.os.target_os() == 2u8 { ["-NoProfile", "-Command", "(Get-FileHash -Algorithm SHA256 -LiteralPath $$args[0]).Hash", path.clone()] } else { args }
+    match run_plugin_cmd(prog, final_args, 10000u64) {
+        .Some(o) if plugin_cmd_ok(o) => .Ok(ascii_lower(o.stdout.trim()).starts_with(ascii_lower(expected_hex)))
+        _ => .Err("SHA-256 utility failed.")
+    }
+}
+
+pub fn install_registry_plugin(device: DeviceSpec, plugin: RegistryPlugin) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    if !plugin.compatible { return .Err(plugin.incompatible_reason.clone()) }
+    if !plugin.download_url.starts_with("https://") { return .Err("Plugin download URL must use HTTPS.") }
+    install_registry_archive(device, plugin)
+}
+
+priv fn record_installed_meta(plugin: RegistryPlugin) -> Result<(), str> needs { std.sys.Env, std.sys.Fs } {
+    let metas = load_installed_meta()
+    let folder = if !plugin.package_folder.is_empty() { plugin.package_folder.clone() } else { plugin.name.clone() }
+    let replacement = InstalledMeta { package_folder: folder, registry_id: plugin.id.clone(), version: plugin.version.clone(), repository_url: plugin.repository_url.clone(), sha256: plugin.sha256.clone() }
+    let updated: Vec<InstalledMeta> = []
+    let found = false
+    for i in 0..metas.len() {
+        if metas[i].registry_id == plugin.id { updated.push(replacement.clone()); found = true }
+        else { updated.push(metas[i].clone()) }
+    }
+    if !found { updated.push(replacement) }
+    save_installed_meta(updated)
+}
+
+priv fn install_registry_archive(device: DeviceSpec, plugin: RegistryPlugin) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let tmp = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/nib-plugin-${std.sys.Process.pid()}.zip"
+    defer { let _ = std.sys.Fs.remove(tmp) catch { _ => () } }
+    match run_plugin_cmd("curl", ["-fsSL", "-o", tmp.clone(), plugin.download_url.clone()], 30000u64) {
+        .Some(o) if plugin_cmd_ok(o) => ()
+        _ => return .Err("Plugin archive download failed.")
+    }
+    match verify_file_sha256(tmp, plugin.sha256) {
+        .Ok(true) => ()
+        .Ok(false) => return .Err("Plugin archive SHA-256 did not match registry metadata.")
+        .Err(e) => return .Err(e.clone())
+    }
+    match run_plugin_cmd("otd", ["installplugin", tmp.clone()], 30000u64) {
+        .Some(o) if plugin_cmd_ok(o) => {
+            match record_installed_meta(plugin) {
+                .Ok(_) => list_driver_plugins(device)
+                .Err(e) => .Err(e.clone())
+            }
+        }
+        _ => .Err("OpenTabletDriver plugin installation failed.")
+    }
+}
+
+priv fn otd_plugins_dir() -> str needs { std.sys.Env } {
+    if std.os.target_os() == 2u8 { return "${std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "."}\\OpenTabletDriver\\Plugins" }
+    if std.os.target_os() == 1u8 { return "${std.sys.Env.var_non_empty("HOME") ?? "."}/Library/Application Support/OpenTabletDriver/Plugins" }
+    "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"}/OpenTabletDriver/Plugins"
+}
+
+priv fn plugin_private_temp_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
+    let bytes = std.sys.Random.bytes(12u64) catch { _ => Vec.filled(12u64, 0u8) }
+    let hex = "0123456789abcdef"
+    let token = std.bytes.Bytes.with_capacity(24u64)
+    for i in 0..bytes.len() {
+        let b = bytes[i].to_u64()
+        token.push_byte(hex.byte(b >> 4u64))
+        token.push_byte(hex.byte(b & 15u64))
+    }
+    let name = std.text.from_utf8_slice(token.view_of()) catch { _ => "backup" }
+    let base = std.sys.Env.var_non_empty("TMPDIR") ?? std.sys.Env.var_non_empty("TEMP") ?? "/tmp"
+    let dir = if std.os.target_os() == 2u8 { "$base\\nib-plugin-$name" } else { "$base/nib-plugin-$name" }
+    let _ = std.sys.Fs.create_dir_mode(dir, 448u32) catch { _ => () }
+    dir
+}
+
+priv fn copy_plugin_folder(from: str, to: str) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let _ = std.sys.Fs.remove_tree(to) catch { _ => () }
+    let _ = std.sys.Fs.make_dir_all(std.path.parent(to) catch { _ => "." }) catch { _ => () }
+    let args: Vec<str> = if std.os.target_os() == 2u8 { ["-NoProfile", "-Command", "Copy-Item -LiteralPath $$args[0] -Destination $$args[1] -Recurse -Force", from.clone(), to.clone()] } else { ["-a", from.clone(), to.clone()] }
+    let prog = if std.os.target_os() == 2u8 { "powershell" } else { "cp" }
+    match run_plugin_cmd(prog, args, 15000u64) {
+        .Some(o) => plugin_cmd_ok(o)
+        .None => false
+    }
+}
+
+priv fn lifecycle_replace_with_backup(device: DeviceSpec, plugin: RegistryPlugin) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    if !plugin.compatible { return .Err(plugin.incompatible_reason.clone()) }
+    if !plugin.download_url.starts_with("https://") { return .Err("Plugin download URL must use HTTPS.") }
+    let folder = if !plugin.package_folder.is_empty() { plugin.package_folder.clone() } else { plugin.name.clone() }
+    if folder.is_empty() || folder.contains("/") || folder.contains("\\") || folder.contains("..") { return .Err("Invalid OpenTabletDriver plugin folder name.") }
+    let token = plugin_private_temp_dir()
+    let sep = if std.os.target_os() == 2u8 { "\\" } else { "/" }
+    let backup_json = "$token${sep}otd.json"
+    let backup_folder = "$token${sep}plugin"
+    let plugin_dir = otd_plugins_dir()
+    let current_folder = if std.os.target_os() == 2u8 { "$plugin_dir\\$folder" } else { "$plugin_dir/$folder" }
+    let had_folder = std.sys.Fs.exists(current_folder) catch { _ => false }
+    match run_plugin_cmd("otd", ["save", backup_json.clone()], 5000u64) {
+        .Some(o) if plugin_cmd_ok(o) => ()
+        _ => return .Err("Could not back up OpenTabletDriver configuration before replacing the plugin.")
+    }
+    if had_folder && !copy_plugin_folder(current_folder, backup_folder) {
+        let _ = std.sys.Fs.remove_tree(token) catch { _ => () }
+        return .Err("Could not back up the installed plugin folder.")
+    }
+    let result = install_registry_plugin(device, plugin)
+    match result {
+        .Ok(snapshot) => {
+            let _ = std.sys.Fs.remove(backup_json) catch { _ => () }
+            let _ = std.sys.Fs.remove_tree(token) catch { _ => () }
+            .Ok(snapshot)
+        }
+        .Err(err) => {
+            if had_folder { let _ = copy_plugin_folder(backup_folder, current_folder) }
+            let _ = run_plugin_cmd("otd", ["load", backup_json.clone()], 8000u64)
+            let _ = std.sys.Fs.remove(backup_json) catch { _ => () }
+            let _ = std.sys.Fs.remove_tree(token) catch { _ => () }
+            .Err(err.clone())
+        }
+    }
+}
+
+pub fn update_registry_plugin(device: DeviceSpec, plugin: RegistryPlugin) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } { lifecycle_replace_with_backup(device, plugin) }
+pub fn reinstall_registry_plugin(device: DeviceSpec, plugin: RegistryPlugin) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } { lifecycle_replace_with_backup(device, plugin) }
+pub fn update_all_compatible_plugins(device: DeviceSpec, plugins: Vec<RegistryPlugin>) -> Result<(u64, Vec<str>), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let count: u64 = 0u64
+    let errors: Vec<str> = []
+    for i in 0..plugins.len() {
+        let p = plugins[i]
+        if p.status != .Outdated || !p.compatible { continue }
+        match update_registry_plugin(device, p) {
+            .Ok(_) => count += 1u64
+            .Err(e) => errors.push(e)
+        }
+    }
+    .Ok((count, errors))
+}

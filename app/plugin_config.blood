@@ -1,0 +1,387 @@
+namespace tablet_controls
+
+priv fn config_run_cmd(prog: str, args: Vec<str>, timeout_ms: u64) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd = std.sys.command(prog)
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i]) }
+    std.sys.timeout(mut cmd, timeout_ms * 1000000u64)
+    let out = std.sys.Process.run(cmd) catch { _ => return .None }
+    .Some(out)
+}
+
+priv fn config_cmd_ok(o: std.sys.Output) -> bool { !o.timed_out && o.status == std.sys.Exit.Code { code: 0u8 } }
+
+priv fn config_temp_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
+    let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let bytes = std.sys.Random.bytes(8u64) catch { _ => Vec.filled(8u64, 0u8) }
+    let tail = ""
+    for i in 0..bytes.len() { tail.push("${bytes[i]}") }
+    let dir = if std.os.target_os() == 2u8 { "$base\\nib-otd-$tail" } else { "$base/nib-otd-$tail" }
+    let _ = std.sys.Fs.create_dir_mode(dir, 448u32) catch { _ => () }
+    let sep = if std.os.target_os() == 2u8 { "\\" } else { "/" }
+    "$dir${sep}otd.json"
+}
+
+priv fn config_remove_temp(path: str) needs { std.sys.Fs } {
+    let _ = std.sys.Fs.remove(path) catch { _ => () }
+    let parent = std.path.parent(path) catch { _ => "" }
+    if !parent.is_empty() { let _ = std.sys.Fs.remove_tree(parent) catch { _ => () } }
+}
+
+@derive(Eq, Show, Copy)
+pub enum PluginParamKind {
+    Bool
+    Int
+    Float
+    Text
+    Keybind
+    Unsupported
+}
+
+@derive(Eq, Show)
+pub struct PluginParam {
+    pub property: str
+    pub label: str
+    pub kind: PluginParamKind
+    pub value: str
+    pub default_value: str
+    pub min_val: f64
+    pub max_val: f64
+    pub step: f64
+    pub description: str
+}
+
+@derive(Eq, Show)
+pub struct PluginConfigSchema {
+    pub kind: DriverPluginKind
+    pub id: str
+    pub name: str
+    pub enabled: bool
+    pub params: Vec<PluginParam>
+    pub has_unsupported: bool
+    pub error: str
+}
+
+pub fn humanize_property_name(prop: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(prop.len())
+    for i in 0..prop.len() {
+        let b = prop.byte(i)
+        let is_upper = b >= 65u8 && b <= 90u8
+        if i > 0 && is_upper {
+            let prev = prop.byte(i - 1u64)
+            if prev != 32u8 && prev != 95u8 && prev != 45u8 { out.push_byte(32u8) }
+        }
+        if b == 95u8 || b == 45u8 { out.push_byte(32u8) } else { out.push_byte(b) }
+    }
+    let text = std.text.from_utf8_slice(out.view_of()) catch { _ => prop.clone() }
+    text.trim()
+}
+
+pub fn infer_param_kind(prop: str, raw_val: str) -> PluginParamKind {
+    let v = ascii_lower(raw_val.trim())
+    let p = ascii_lower(prop)
+    if v == "true" || v == "false" { .Bool }
+    else if v.contains(".") { .Float }
+    else if looks_integer(v) { if p.contains("key") || p.contains("button") { .Keybind } else { .Int } }
+    else if p.contains("keybind") || p.contains("shortcut") { .Keybind }
+    else if v.is_empty() { .Unsupported }
+    else { .Text }
+}
+
+pub fn parse_plugin_settings_json(export_json: str, tablet_name: str, kind: DriverPluginKind, path: str) -> PluginConfigSchema {
+    let schema = PluginConfigSchema { kind, id: path.clone(), name: path.clone(), enabled: true, params: [], has_unsupported: false, error: "" }
+    let bytes = std.bytes.of_str(export_json)
+    let root = std.json.Cursor.new(bytes.view_of())
+    schema.enabled = find_plugin_enabled(root, tablet_name, kind, path)
+    let settings = find_plugin_settings_raw(root, tablet_name, kind, path)
+    if settings is .Some(settings_raw) {
+        let settings_bytes = std.bytes.of_str(settings_raw)
+        let list = std.json.Cursor.new(settings_bytes.view_of())
+        let it = list
+        while (it.next_elem() catch { _ => .None }) is .Some(item) {
+            let property = item.str_or("Property", "") catch { _ => "" }
+            if property.is_empty() { continue }
+            let value_cur = item.opt_field("Value") catch { _ => .None }
+            let value = if value_cur is .Some(v) {
+                v.as_str() catch {
+                    _ => {
+                        let raw_value = v.raw() catch { _ => [] }
+                        std.text.from_utf8_slice(raw_value) catch { _ => "" }
+                    }
+                }
+            } else { "" }
+            let default_cur = item.opt_field("DefaultValue") catch { _ => .None }
+            let default = if default_cur is .Some(v) { v.as_str() catch { _ => "" } } else { value.clone() }
+            let k = infer_param_kind(property, value)
+            if k is .Unsupported { schema.has_unsupported = true }
+            schema.params.push(PluginParam { property, label: humanize_property_name(property), kind: k, value, default_value: default, min_val: 0.0, max_val: 0.0, step: 0.0, description: item.str_or("Description", "") catch { _ => "" } })
+        }
+    }
+    schema
+}
+
+priv fn find_plugin_enabled(root: std.json.Cursor, tablet_name: str, kind: DriverPluginKind, path: str) -> bool {
+    if (root.opt_field("Settings") catch { _ => .None }) is .Some(_) { return true }
+    if kind is .Tool {
+        let tools = root.opt_field("Tools") catch { _ => .None }
+        if tools is .Some(items_value) {
+            let items = items_value
+            while (items.next_elem() catch { _ => .None }) is .Some(item) {
+                if (item.str_or("Path", "") catch { _ => "" }) == path { return item.bool_or("Enable", true) catch { _ => true } }
+            }
+        }
+        return true
+    }
+    let profiles = root.opt_field("Profiles") catch { _ => .None }
+    if profiles is .Some(profiles_value) {
+        let profiles = profiles_value
+        while (profiles.next_elem() catch { _ => .None }) is .Some(profile) {
+            if (profile.str_or("Tablet", "") catch { _ => "" }) != tablet_name { continue }
+            let filters = profile.opt_field("Filters") catch { _ => .None }
+            if filters is .Some(filters_value) {
+                let filters = filters_value
+                while (filters.next_elem() catch { _ => .None }) is .Some(item) {
+                    if (item.str_or("Path", "") catch { _ => "" }) == path { return item.bool_or("Enable", true) catch { _ => true } }
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn cursor_array_raw(settings: std.json.Cursor) -> Option<str> {
+    let raw = settings.raw() catch { _ => return .None }
+    .Some(std.text.from_utf8_slice(raw) catch { _ => return .None })
+}
+
+priv fn find_plugin_settings_raw(root: std.json.Cursor, tablet_name: str, kind: DriverPluginKind, path: str) -> Option<str> {
+    let bare = root.opt_field("Settings") catch { _ => .None }
+    if bare is .Some(settings) { return cursor_array_raw(settings) }
+    if kind is .Tool {
+        let tools = root.opt_field("Tools") catch { _ => .None }
+        if tools is .Some(list_value) {
+            let list = list_value
+            while (list.next_elem() catch { _ => .None }) is .Some(item) {
+                if (item.str_or("Path", "") catch { _ => "" }) == path {
+                    let settings = item.opt_field("Settings") catch { _ => .None }
+                    if settings is .Some(value) { return cursor_array_raw(value) }
+                    return .None
+                }
+            }
+        }
+        return .None
+    }
+    let profiles = root.opt_field("Profiles") catch { _ => .None }
+    if profiles is .Some(list_value) {
+        let list = list_value
+        while (list.next_elem() catch { _ => .None }) is .Some(profile) {
+            if (profile.str_or("Tablet", "") catch { _ => "" }) != tablet_name { continue }
+            let filters = profile.opt_field("Filters") catch { _ => .None }
+            if filters is .Some(entries_value) {
+                let entries = entries_value
+                while (entries.next_elem() catch { _ => .None }) is .Some(item) {
+                    if (item.str_or("Path", "") catch { _ => "" }) == path {
+                        let settings = item.opt_field("Settings") catch { _ => .None }
+                        if settings is .Some(value) { return cursor_array_raw(value) }
+                        return .None
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn json_quote_text(value: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(value.len() + 2u64)
+    out.push_byte(34u8)
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == 34u8 { out.push_str("\\\"") }
+        else if b == 92u8 { out.push_str("\\\\") }
+        else if b == 10u8 { out.push_str("\\n") }
+        else if b == 13u8 { out.push_str("\\r") }
+        else if b == 9u8 { out.push_str("\\t") }
+        else { out.push_byte(b) }
+    }
+    out.push_byte(34u8)
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "\"\"" }
+}
+
+priv fn json_value_for_param(param: PluginParam) -> str {
+    if param.kind is .Bool { return if param.value == "true" { "true" } else { "false" } }
+    if param.kind is .Int || param.kind is .Float { return param.value.clone() }
+    json_quote_text(param.value)
+}
+
+pub fn splice_plugin_settings_json(export_json: str, tablet_name: str, schema: PluginConfigSchema) -> Result<str, str> {
+    // Locate the matching object and its Settings array with a small JSON-aware scanner.
+    let target = find_settings_array_span(export_json, tablet_name, schema.kind, schema.id)
+    if target is .None { return .Err("Could not find the matching OpenTabletDriver plugin settings entry.") }
+    let (start, end) = match target {
+        .Some(span) => span
+        .None => return .Err("Missing settings span.")
+    }
+    let array = std.bytes.Bytes.with_capacity(128u64)
+    array.push_byte(91u8)
+    for i in 0..schema.params.len() {
+        if i > 0u64 { array.push_byte(44u8) }
+        let p = schema.params[i]
+        array.push_str("{\"Property\":${json_quote_text(p.property)},\"Value\":${json_value_for_param(p)}}")
+    }
+    array.push_byte(93u8)
+    let replacement = std.text.from_utf8_slice(array.view_of()) catch { _ => "[]" }
+    let out = std.bytes.Bytes.with_capacity(export_json.len() - (end - start) + replacement.len())
+    for i in 0..start { out.push_byte(export_json.byte(i)) }
+    out.push_str(replacement)
+    for i in end..export_json.len() { out.push_byte(export_json.byte(i)) }
+    .Ok(std.text.from_utf8_slice(out.view_of()) catch { _ => return .Err("Could not encode updated plugin settings.") })
+}
+
+priv fn find_settings_array_span(json: str, tablet_name: str, kind: DriverPluginKind, path: str) -> Option<(u64, u64)> {
+    let bytes = std.bytes.of_str(json)
+    let root = std.json.Cursor.new(bytes.view_of())
+    let target = find_plugin_settings_raw(root, tablet_name, kind, path)
+    if target is .None { return .None }
+    let raw = match target {
+        .Some(value) => value
+        .None => return .None
+    }
+    let json_bytes = std.bytes.of_str(json)
+    let raw_bytes = std.bytes.of_str(raw)
+    let i: u64 = 0u64
+    while i + raw_bytes.len() <= json_bytes.len() {
+        let matches = true
+        for j in 0..raw_bytes.len() {
+            if json_bytes.byte(i + j) != raw_bytes.byte(j) {
+                matches = false
+                break
+            }
+        }
+        if matches {
+            // Raw array content uniquely identifies the selected entry in normal OTD exports.
+            return .Some((i, i + raw_bytes.len()))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn skip_ws(json: str, at: u64) -> u64 {
+    let i = at
+    while i < json.len() {
+        let b = json.byte(i)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { i += 1u64 } else { break }
+    }
+    i
+}
+
+priv fn scan_json_value_end(json: str, start: u64) -> u64 {
+    let depth: i64 = 0i64
+    let quoted = false
+    let escaped = false
+    let i = start
+    while i < json.len() {
+        let b = json.byte(i)
+        if quoted {
+            if escaped { escaped = false }
+            else if b == 92u8 { escaped = true }
+            else if b == 34u8 { quoted = false }
+        } else if b == 34u8 { quoted = true }
+        else if b == 91u8 || b == 123u8 { depth += 1i64 }
+        else if b == 93u8 || b == 125u8 {
+            depth -= 1i64
+            if depth == 0i64 { return i + 1u64 }
+        }
+        i += 1u64
+    }
+    0u64
+}
+
+pub fn validate_plugin_param(p: PluginParam, candidate: str) -> Option<str> {
+    let v = candidate.trim()
+    match p.kind {
+        .Bool => if v != "true" && v != "false" { .Some("Enter true or false.") } else { .None }
+        .Int => if !looks_integer(v) { .Some("Enter a whole number.") } else { .None }
+        .Float => if !looks_number(v) { .Some("Enter a number.") } else { .None }
+        .Text | .Keybind => if v.len() > 512u64 { .Some("Value is too long.") } else { .None }
+        .Unsupported => .Some("This parameter type cannot be edited generically.")
+    }
+}
+
+priv fn looks_integer(v: str) -> bool {
+    if v.is_empty() { return false }
+    let start = if v.starts_with("-") || v.starts_with("+") { 1u64 } else { 0u64 }
+    if start == v.len() { return false }
+    for i in start..v.len() { if v.byte(i) < 48u8 || v.byte(i) > 57u8 { return false } }
+    true
+}
+
+priv fn looks_number(v: str) -> bool {
+    if v.is_empty() { return false }
+    let dots: u64 = 0u64
+    for i in 0..v.len() {
+        let b = v.byte(i)
+        if b == 46u8 { dots += 1u64 } else if b < 48u8 || b > 57u8 { if i != 0 || (b != 43u8 && b != 45u8) { return false } }
+    }
+    dots <= 1u64
+}
+
+pub fn read_plugin_config(device: DeviceSpec, kind: DriverPluginKind, path: str, display_name: str) -> Result<PluginConfigSchema, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let tmp = config_temp_path()
+    defer { config_remove_temp(tmp) }
+    match config_run_cmd("otd", ["save", tmp.clone()], 5000u64) {
+        .Some(o) if config_cmd_ok(o) => ()
+        _ => return .Err("Could not export OpenTabletDriver configuration.")
+    }
+    let raw = std.sys.Fs.read_text(tmp) catch { _ => return .Err("Could not read OpenTabletDriver export.") }
+    let schema = parse_plugin_settings_json(raw, device.otd.tablet_name, kind, path)
+    schema.name = display_name.clone()
+    .Ok(schema)
+}
+
+pub fn write_plugin_config(device: DeviceSpec, schema: PluginConfigSchema) -> Result<PluginConfigSchema, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    for i in 0..schema.params.len() { if validate_plugin_param(schema.params[i], schema.params[i].value) is .Some(e) { return .Err(e) } }
+    let export = config_temp_path()
+    let patched = config_temp_path()
+    defer { config_remove_temp(export); config_remove_temp(patched) }
+    match config_run_cmd("otd", ["save", export.clone()], 5000u64) {
+        .Some(o) if config_cmd_ok(o) => ()
+        _ => return .Err("Could not export OpenTabletDriver configuration.")
+    }
+    let raw = std.sys.Fs.read_text(export) catch { _ => return .Err("Could not read OpenTabletDriver export.") }
+    let edited = match splice_plugin_settings_json(raw, device.otd.tablet_name, schema) {
+        .Ok(v) => v
+        .Err(e) => return .Err(e.clone())
+    }
+    std.sys.Fs.write(patched, std.bytes.of_str(edited)) catch { _ => return .Err("Could not write private OpenTabletDriver configuration.") }
+    match config_run_cmd("otd", ["load", patched.clone()], 8000u64) {
+        .Some(o) if config_cmd_ok(o) => ()
+        _ => return .Err("OpenTabletDriver rejected the updated configuration.")
+    }
+    let verified = match read_plugin_config(device, schema.kind, schema.id, schema.name) {
+        .Ok(v) => v
+        .Err(e) => return .Err(e.clone())
+    }
+    if verified.params.len() != schema.params.len() { return .Err("OpenTabletDriver settings did not round-trip.") }
+    for i in 0..schema.params.len() {
+        if verified.params[i].property != schema.params[i].property || verified.params[i].value != schema.params[i].value {
+            return .Err("OpenTabletDriver settings did not round-trip.")
+        }
+    }
+    match config_run_cmd("otd", ["save-defaults"], 5000u64) {
+        .Some(o) if config_cmd_ok(o) => ()
+        _ => return .Err("Settings were applied, but OpenTabletDriver could not save defaults.")
+    }
+    .Ok(verified)
+}
+
+pub fn reset_plugin_config(device: DeviceSpec, kind: DriverPluginKind, path: str, display_name: str) -> Result<PluginConfigSchema, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    if kind is .Filter {
+        match config_run_cmd("otd", ["resettabletfilters", device.otd.tablet_name.clone(), path.clone()], 5000u64) {
+            .Some(o) if config_cmd_ok(o) => ()
+            _ => return .Err("OpenTabletDriver could not reset this filter.")
+        }
+        let _ = config_run_cmd("otd", ["save-defaults"], 5000u64)
+    }
+    read_plugin_config(device, kind, path, display_name)
+}

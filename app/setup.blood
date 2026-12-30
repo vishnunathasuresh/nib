@@ -154,7 +154,7 @@ priv fn write_linux_systemd_service(exe: str) -> Result<str, str> needs { std.sy
         e => return .Err("Could not create $dir: ${e.kind.message()}")
     }
     let path = "$dir/tablet-controls.service"
-    let content = "[Unit]\nDescription=Tablet Controls floating overlay daemon (zero-GPU idle)\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nExecStart=$exe --daemon\nRestart=on-failure\nRestartSec=1\nKillMode=process\n\n[Install]\nWantedBy=graphical-session.target\n"
+    let content = "[Unit]\nDescription=nib floating overlay daemon (zero-GPU idle)\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nExecStart=$exe --daemon\nRestart=on-failure\nRestartSec=1\nKillMode=process\n\n[Install]\nWantedBy=graphical-session.target\n"
     let _ = std.sys.write_text(path, content) catch {
         e => return .Err("Could not write $path: ${e.kind.message()}")
     }
@@ -196,7 +196,7 @@ pub fn run_setup_cli(devices_root: str, apply: bool) -> u8 needs { std.sys.Env, 
     let live = discover_otd_tablets()
     let os = std.os.target_os()
 
-    let _ = std.sys.Stdio.write_out("tablet controls — cross-OS setup\n") catch { _ => () }
+    let _ = std.sys.Stdio.write_out("nib — cross-OS setup\n") catch { _ => () }
     let _ = std.sys.Stdio.write_out("================================\n") catch { _ => () }
     let _ = std.sys.Stdio.write_out("System:     $desktop\n") catch { _ => () }
     let _ = std.sys.Stdio.write_out("Binary:     $exe\n") catch { _ => () }

@@ -32,8 +32,7 @@ priv fn draw_top_bar(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
                     radius: 6.0,
                     pad: ui.Insets.xy(8.0, 4.0),
                     animate: true,
-                    inherit_hover: true,
-                })
+                            })
                 v.row("dev_menu_btn", ui.Box {
                     w: .Hug,
                     align: .Center,
@@ -44,8 +43,7 @@ priv fn draw_top_bar(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
                     v.text("dev_nm", device.name, v.style(ui.Style {
                         color: .Some(c_fg()),
                         font: font_medium(),
-                        inherit_hover: true,
-                    }))
+                                    }))
                     draw_icon(mut v, "dev_chev", s.icons.chevron_down, 14.0)
                 }
                 if s.demo_mode {
@@ -81,6 +79,7 @@ priv fn draw_top_bar(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
+    if !s.sidebar_open { return }
     let side_st = v.style(ui.Style {
         bg: .Some(c_sidebar()),
         pad: ui.Insets.xy(12.0, 15.0),
@@ -95,7 +94,6 @@ priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
         border_w: 1.0,
         radius: 6.0,
         animate: true,
-        inherit_hover: true,
     })
 
     v.row("sidebar_wrap", ui.Box { w: .Fixed { pt: 206.0 }, h: .Fill }) { mut v =>
@@ -122,8 +120,7 @@ priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
                     radius: 6.0,
                     pad: ui.Insets.xy(10.0, 0.0),
                     animate: true,
-                    inherit_hover: true,
-                })
+                            })
                 v.row("prof_all", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 10.0, style: all_st }) { mut v =>
                     v.on_click(Msg.SelectProfile { id: .None })
                     draw_icon(mut v, "all_ico", if all_sel { s.icons.layers_primary } else { s.icons.layers_muted }, 17.0)
@@ -143,8 +140,7 @@ priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
                         radius: 6.0,
                         pad: ui.Insets.xy(10.0, 0.0),
                         animate: true,
-                        inherit_hover: true,
-                    })
+                                    })
                     v.row("prof_$i", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 10.0, style: row_st }) { mut v =>
                         v.on_click(Msg.SelectProfile { id: .Some(app_id.clone()) })
                         draw_icon(mut v, "w_ico_$i", app_icon_for(s.icons, app_id, is_sel), 18.0)
@@ -176,14 +172,12 @@ priv fn draw_tab_btn(mut v: ui.View<Msg>, key: str, label: str, ico: ui.ImageId,
     let wrap_st = v.style(ui.Style {
         bg: .Some(ui.Color.clear()),
         hover_bg: .Some(ui.Color.clear()),
-        inherit_hover: true,
     })
     let lbl_st = v.style(ui.Style {
         color: .Some(if active { c_accent_fg() } else { c_muted_fg() }),
         hover_color: .Some(if active { c_accent_fg() } else { c_fg() }),
         pressed_color: .Some(c_primary()),
         font: tab_font,
-        inherit_hover: true,
     })
     let ind_st = v.style(ui.Style {
         bg: .Some(if active { c_primary() } else { ui.Color.clear() }),
@@ -248,13 +242,11 @@ priv fn draw_device_menu(s: AppState, mut v: ui.View<Msg>) {
                         radius: 6.0,
                         pad: ui.Insets.xy(10.0, 8.0),
                         animate: true,
-                        inherit_hover: true,
-                    })
+                                    })
                     let lbl_st = v.style(ui.Style {
                         color: .Some(if is_cur { c_accent_fg() } else { c_fg() }),
                         font: if is_cur { font_small_semi() } else { font_small() },
-                        inherit_hover: true,
-                    })
+                                    })
                     v.row("dev_opt_$i", ui.Box { align: .Center, justify: .SpaceBetween, gap: 8.0, style: item_st }) { mut v =>
                         v.on_click(Msg.SelectDevice { ix: i })
                         v.text("dn", d.name, lbl_st)
@@ -283,8 +275,7 @@ priv fn draw_device_menu(s: AppState, mut v: ui.View<Msg>) {
                     radius: 6.0,
                     pad: ui.Insets.xy(10.0, 8.0),
                     animate: true,
-                    inherit_hover: true,
-                })
+                            })
                 v.row("dev_rescan", ui.Box { align: .Center, gap: 8.0, style: scan_st }) { mut v =>
                     v.on_click(Msg.RefreshDevices)
                     draw_icon(mut v, "dev_scan_ico", s.icons.rotate_right_muted, 14.0)
@@ -292,8 +283,7 @@ priv fn draw_device_menu(s: AppState, mut v: ui.View<Msg>) {
                         color: .Some(c_muted_fg()),
                         hover_color: .Some(c_fg()),
                         font: font_small(),
-                        inherit_hover: true,
-                    }))
+                                    }))
                 }
             }
         }
@@ -334,8 +324,11 @@ priv fn draw_add_profile_modal(s: AppState, mut v: ui.View<Msg>) {
                 color: .Some(c_fg()),
                 font: font_small(),
             })
-            v.field("ap_in", "e.g. org.kde.krita", s.add_profile.manual_text, ui.FieldSpec { style: field_st }) { move text =>
-                Msg.AddProfileFieldChange { text }
+            v.col("ap_input_wrap", ui.Box { w: .Fill }) { mut v =>
+                v.field("ap_in", "e.g. org.kde.krita", s.add_profile.manual_text, ui.FieldSpec { style: field_st }) { move text =>
+                    Msg.AddProfileFieldChange { text }
+                }
+                track_text_input_focus(mut v)
             }
             if !s.add_profile.error.is_empty() {
                 v.row("ap_err_row", ui.Box {
@@ -361,7 +354,15 @@ priv fn draw_add_profile_modal(s: AppState, mut v: ui.View<Msg>) {
 }
 
 pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
-    let device = active_device(s)
+    if s.active_device_ix < s.devices.len() {
+        draw_app_with(s, s.devices[s.active_device_ix], mut v)
+    } else {
+        let fallback = huion_hs610_default()
+        draw_app_with(s, fallback, mut v)
+    }
+}
+
+priv fn draw_app_with(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
     let dirty = is_dirty(s)
     let clear = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)
     let root_st = if s.floating_panel {
@@ -394,12 +395,18 @@ pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
 
     v.stack("app_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
         // Global shortcuts (Ctrl+S to save, 1-5 to switch tabs, Esc to close floating panel)
+        // Esc always dismisses the active layer (menu -> modal/detail -> floating panel)
         if !s.binding_editor.open && !s.add_profile.open && !s.install_zip.open {
             if s.device_menu_open {
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseDeviceMenu)
+            } else if s.tab is .Plugins && (s.plugin_active_config is .Some(_) || s.plugin_active_registry is .Some(_)) {
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ClosePluginConfig)
             } else if s.floating_panel {
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Quit)
             }
+        }
+        // Other global shortcuts pause while typing inside text fields
+        if !s.binding_editor.open && !s.add_profile.open && !s.install_zip.open && !s.text_input_focused {
             v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { cmd: true }, Msg.Save)
             v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, Msg.SelectTab { tab: .Tablet })
             v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, Msg.SelectTab { tab: .Area })
@@ -415,7 +422,7 @@ pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
             }
         }
 
-        let outer_pad = if s.floating_panel { ui.Insets.all(36.0) } else { ui.Insets.all(0.0) }
+        let outer_pad = if s.floating_panel { ui.Insets.all(24.0) } else { ui.Insets.all(0.0) }
         v.row("panel_frame_wrap", ui.Box { w: .Fill, h: .Fill, pad: outer_pad }) { mut v =>
         let shell_box = if s.floating_panel {
             ui.Box { w: .Fill, h: .Fill, style: panel_card_st }
@@ -423,6 +430,12 @@ pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
             ui.Box { w: .Fill, h: .Fill }
         }
         v.stack("panel_card_stack", shell_box) { mut v =>
+        // Absorb clicks anywhere inside the floating card so they never fall through to panel_outer_dismiss
+        if s.floating_panel {
+            v.row("panel_click_shield", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.on_click(Msg.Noop)
+            }
+        }
         v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_top_bar(s, device, mut v)
 
@@ -438,7 +451,20 @@ pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
                         justify: .SpaceBetween,
                         style: toolbar_st,
                     }) { mut v =>
-                        v.row("tabs", ui.Box { w: .Hug, h: .Fill, gap: 6.0 }) { mut v =>
+                        v.row("tabs", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                            let sb_st = v.style(ui.Style {
+                                bg: .Some(ui.Color.clear()),
+                                hover_bg: .Some(c_muted()),
+                                pressed_bg: .Some(c_secondary()),
+                                radius: 6.0,
+                                pad: ui.Insets.all(6.0),
+                                animate: true,
+                            })
+                            v.row("sb_tog", ui.Box { w: .Hug, align: .Center, justify: .Center, style: sb_st }) { mut v =>
+                                v.on_click(Msg.ToggleSidebar)
+                                draw_icon(mut v, "sb_ico", if s.sidebar_open { s.icons.window_primary } else { s.icons.window_muted }, 16.0)
+                            }
+                            v.rect("sb_tdiv", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
                             let tab_on = s.tab is .Tablet
                             draw_tab_btn(mut v, "t_tab", "Device map", if tab_on { s.icons.tablet_primary } else { s.icons.tablet_muted }, .Tablet, tab_on)
                             let area_on = s.tab is .Area
@@ -463,9 +489,9 @@ pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
                                 v.text("toast_lbl", s.toast, v.style(style_text(c_primary(), font_xs())))
                             }
                             v.row("btn_disc", ui.Box { w: .Hug, align: .Center, gap: 5.0, style: v.style(style_btn_ghost(false)) }) { mut v =>
-                                v.on_click(Msg.Discard)
+                                if dirty { v.on_click(Msg.Discard) }
                                 draw_icon(mut v, "disc_ico", s.icons.undo_muted, 14.0)
-                                v.text("disc_l", "Discard", v.style(style_text(c_muted_fg(), font_small_semi())))
+                                v.text("disc_l", "Discard", v.style(style_text(if dirty { c_fg() } else { c_muted_fg() }, font_small_semi())))
                             }
                             v.row("btn_save", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: v.style(style_btn_primary(dirty)) }) { mut v =>
                                 v.on_click(Msg.Save)
@@ -478,8 +504,8 @@ pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
                     }
 
                     // Scrollable main content with soft top edge fade
-                    v.scroll("content_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(28.0, 24.0), style: scroll_st }) { mut v =>
-                        v.col("content_inner", ui.Box { gap: 20.0 }) { mut v =>
+                    v.scroll("content_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(26.0, 18.0), style: scroll_st }) { mut v =>
+                        v.col("content_inner", ui.Box { gap: 16.0 }) { mut v =>
                             // Global error / notice feedback
                             if !s.error.is_empty() {
                                 let err_st = v.style(ui.Style {

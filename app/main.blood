@@ -57,6 +57,7 @@ priv fn init_device_state(mut s: AppState, device: DeviceSpec) needs { std.sys.E
             running_apps: ["org.kde.krita", "blender", "gimp", "inkscape"],
         }
         s.plugins = .Some(demo_plugin_snapshot(device))
+        clamp_area_to_usable(mut s)
         return
     }
 
@@ -73,7 +74,37 @@ priv fn init_device_state(mut s: AppState, device: DeviceSpec) needs { std.sys.E
             s.error = err
         }
     }
-    s.status = probe_status(device)
+    s.status = probe_status_fast(device)
+}
+
+priv fn usable_area_bounds(s: AppState) -> (f64, f64, f64, f64) {
+    let full_w = if s.area.full_w > 1.0 { s.area.full_w } else { 254.0 }
+    let full_h = if s.area.full_h > 1.0 { s.area.full_h } else { 158.75 }
+    let soft_on = s.area.avoid_soft_keys && s.draft.global.has_soft_zones && s.draft.global.soft_zones.enabled
+    let soft_pct = if soft_on && s.draft.global.soft_zones.has_height_percent {
+        let hp = s.draft.global.soft_zones.height_percent
+        if hp < 1.0 { 1.0 } else if hp > 25.0 { 25.0 } else { hp }
+    } else if soft_on {
+        6.0
+    } else {
+        0.0
+    }
+    let min_y = full_h * (soft_pct / 100.0)
+    (full_w, full_h, min_y, full_h - min_y)
+}
+
+priv fn clamp_area_to_usable(mut s: AppState) {
+    let (full_w, full_h, min_y, usable_h) = usable_area_bounds(s)
+    if s.area.tablet_w > full_w { s.area.tablet_w = full_w }
+    if s.area.tablet_w < 12.0 { s.area.tablet_w = 12.0 }
+    if s.area.tablet_h > usable_h { s.area.tablet_h = usable_h }
+    if s.area.tablet_h < 12.0 { s.area.tablet_h = 12.0 }
+    let hw = s.area.tablet_w * 0.5
+    let hh = s.area.tablet_h * 0.5
+    if s.area.tablet_x < hw { s.area.tablet_x = hw }
+    if s.area.tablet_x > full_w - hw { s.area.tablet_x = full_w - hw }
+    if s.area.tablet_y < min_y + hh { s.area.tablet_y = min_y + hh }
+    if s.area.tablet_y > full_h - hh { s.area.tablet_y = full_h - hh }
 }
 
 pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
@@ -100,6 +131,9 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
         .CloseDeviceMenu => {
             s.device_menu_open = false
         }
+        .ToggleSidebar => {
+            s.sidebar_open = !s.sidebar_open
+        }
         .RefreshDevices => {
             s.device_menu_open = false
             if !s.demo_mode {
@@ -122,9 +156,15 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
         }
         .SelectTab { tab } => {
             s.tab = tab
-            if tab is .Area && !s.demo_mode && !s.area.dirty {
+            if tab is .Area && !s.demo_mode && !s.area_loaded && !s.area.dirty {
+                s.area_loaded = true
+                let keep_avoid = s.area.avoid_soft_keys
                 match read_area_config(device) {
-                    .Ok(ac) => s.area = ac
+                    .Ok(ac) => {
+                        s.area = ac
+                        s.area.avoid_soft_keys = keep_avoid
+                        clamp_area_to_usable(mut s)
+                    }
                     .Err(err) => s.area.error = err
                 }
             }
@@ -149,6 +189,7 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
             s.notice = ""
         }
         .Discard => {
+            if !is_dirty(s) { return }
             s.draft = clone_settings(s.saved)
             s.error = ""
             s.notice = "Unsaved edits discarded."
@@ -216,7 +257,8 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
                 control_label: label,
                 control_mark: mark,
                 group,
-                listening: true,
+                listening: false,
+                manual_focused: false,
                 manual_text: "",
                 manual_error: "",
                 capture_hint: "",
@@ -243,7 +285,11 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
         .ManualBindingChange { text } => {
             s.binding_editor.manual_text = text
             s.binding_editor.manual_error = ""
-            s.binding_editor.listening = false
+        }
+        .BindingManualFocus { focused } => {
+            s.binding_editor.manual_focused = focused
+            s.text_input_focused = focused
+            if focused { s.binding_editor.listening = false }
         }
         .SubmitManualBinding => {
             let raw = s.binding_editor.manual_text.trim()
@@ -263,6 +309,11 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
             set_pressure_gamma(mut s.draft, s.active_profile, .Some(gamma))
             s.toast = ""
         }
+        .SetGammaDrag { active, gamma } => {
+            s.gamma_dragging = active
+            set_pressure_gamma(mut s.draft, s.active_profile, .Some(gamma))
+            s.toast = ""
+        }
         .ResetGamma => {
             let inherited = s.active_profile is .Some(_) && !has_own_pressure_gamma(s.draft, s.active_profile)
             if inherited {
@@ -279,12 +330,14 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
             s.draft.global.has_soft_zones = true
             s.draft.global.soft_zones.has_enabled = true
             s.draft.global.soft_zones.enabled = !s.draft.global.soft_zones.enabled
+            clamp_area_to_usable(mut s)
             s.toast = ""
         }
         .SetSoftZoneHeight { height } => {
             s.draft.global.has_soft_zones = true
             s.draft.global.soft_zones.has_height_percent = true
             s.draft.global.soft_zones.height_percent = height
+            clamp_area_to_usable(mut s)
             s.toast = ""
         }
         .SetSoftZoneArmButton { button } => {
@@ -419,46 +472,401 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
                 .Err(err) => s.plugin_error = err
             }
         }
+        .SelectPluginSubView { view } => {
+            s.plugin_subview = view
+            s.plugin_error = ""
+            if view is .Discover && s.plugin_catalog is .None {
+                let pkgs = match s.plugins {
+                    .Some(snap) => snap.packages
+                    .None => []
+                }
+                if s.demo_mode {
+                    s.plugin_catalog = .Some(demo_plugin_catalog("0.6.8"))
+                } else {
+                    s.plugin_catalog = .Some(load_cached_or_curated_catalog(pkgs))
+                }
+            }
+        }
+        .PluginSearchChange { text } => {
+            s.plugin_search = text
+        }
+        .TextInputFocusChange { focused } => {
+            s.text_input_focused = focused
+        }
+        .SelectPluginCategory { category } => {
+            s.plugin_category = category
+        }
+        .RefreshCatalog => {
+            s.plugin_error = ""
+            if s.demo_mode {
+                s.plugin_catalog = .Some(demo_plugin_catalog("0.6.8"))
+                s.plugin_notice = "Catalog refreshed (preview)."
+                return
+            }
+            let pkgs = match s.plugins {
+                .Some(snap) => snap.packages
+                .None => []
+            }
+            match fetch_plugin_catalog(pkgs, true) {
+                .Ok(cat) => {
+                    s.plugin_catalog = .Some(cat)
+                    s.plugin_notice = "Catalog updated."
+                }
+                .Err(err) => s.plugin_error = err
+            }
+        }
+        .InstallRegistryPlugin { id } => {
+            if s.plugin_catalog is .Some(cat) {
+                for i in 0..cat.plugins.len() {
+                    if cat.plugins[i].id == id {
+                        let p = cat.plugins[i]
+                        if s.demo_mode {
+                            s.plugin_notice = "Installed ${p.name} (preview)."
+                            return
+                        }
+                        match install_registry_plugin(device, p) {
+                            .Ok(snap) => {
+                                s.plugins = .Some(snap)
+                                s.plugin_error = ""
+                                s.plugin_notice = "Installed ${p.name}."
+                                s.status = probe_status(device)
+                            }
+                            .Err(err) => s.plugin_error = err
+                        }
+                        return
+                    }
+                }
+            }
+        }
+        .UpdateRegistryPlugin { id } => {
+            if s.plugin_catalog is .Some(cat) {
+                for i in 0..cat.plugins.len() {
+                    if cat.plugins[i].id == id {
+                        let p = cat.plugins[i]
+                        if s.demo_mode {
+                            s.plugin_notice = "Updated ${p.name} (preview)."
+                            return
+                        }
+                        match update_registry_plugin(device, p) {
+                            .Ok(snap) => {
+                                s.plugins = .Some(snap)
+                                s.plugin_error = ""
+                                s.plugin_notice = "Updated ${p.name}."
+                                s.status = probe_status(device)
+                            }
+                            .Err(err) => s.plugin_error = err
+                        }
+                        return
+                    }
+                }
+            }
+        }
+        .ReinstallRegistryPlugin { id } => {
+            if s.plugin_catalog is .Some(cat) {
+                for i in 0..cat.plugins.len() {
+                    if cat.plugins[i].id == id {
+                        let p = cat.plugins[i]
+                        if s.demo_mode {
+                            s.plugin_notice = "Reinstalled ${p.name} (preview)."
+                            return
+                        }
+                        match reinstall_registry_plugin(device, p) {
+                            .Ok(snap) => {
+                                s.plugins = .Some(snap)
+                                s.plugin_error = ""
+                                s.plugin_notice = "Reinstalled ${p.name}."
+                            }
+                            .Err(err) => s.plugin_error = err
+                        }
+                        return
+                    }
+                }
+            }
+        }
+        .UpdateAllPlugins => {
+            if s.plugin_catalog is .Some(cat) {
+                if s.demo_mode {
+                    s.plugin_notice = "All compatible plugins updated (preview)."
+                    return
+                }
+                match update_all_compatible_plugins(device, cat.plugins) {
+                    .Ok((count, errs)) => {
+                        if errs.is_empty() {
+                            s.plugin_notice = "Updated $count plugin(s)."
+                            s.plugin_error = ""
+                        } else {
+                            s.plugin_notice = "Updated $count plugin(s); ${errs.len()} failed."
+                            s.plugin_error = errs[0].clone()
+                        }
+                        if list_driver_plugins(device) is .Ok(snap) {
+                            s.plugins = .Some(snap)
+                        }
+                    }
+                    .Err(err) => s.plugin_error = err
+                }
+            }
+        }
+        .OpenPluginConfig { kind, id, name } => {
+            s.plugin_active_registry = .None
+            s.plugin_details_open = false
+            s.plugin_copy_notice = ""
+            s.plugin_error = ""
+            if s.demo_mode {
+                s.plugin_active_config = .Some(PluginConfigSchema {
+                    kind,
+                    id: id.clone(),
+                    name: name.clone(),
+                    enabled: true,
+                    params: [
+                        PluginParam { property: "SmoothFactor", label: "Smoothing strength", kind: .Float, value: "0.45", default_value: "0.40", min_val: 0.0, max_val: 1.0, step: 0.05, description: "Balances cursor steadiness and quick responsiveness." },
+                        PluginParam { property: "EnableInHover", label: "Active while hovering", kind: .Bool, value: "true", default_value: "true", min_val: 0.0, max_val: 0.0, step: 0.0, description: "Apply this filter before the nib touches the surface." },
+                    ],
+                    has_unsupported: false,
+                    error: "",
+                })
+                return
+            }
+            match read_plugin_config(device, kind, id, name) {
+                .Ok(cfg) => s.plugin_active_config = .Some(cfg)
+                .Err(err) => s.plugin_error = err
+            }
+        }
+        .OpenRegistryPluginDetail { id } => {
+            s.plugin_details_open = false
+            s.plugin_copy_notice = ""
+            s.plugin_error = ""
+            if s.plugin_catalog is .Some(cat) {
+                for i in 0..cat.plugins.len() {
+                    if cat.plugins[i].id == id {
+                        let rp = cat.plugins[i].clone()
+                        s.plugin_active_registry = .Some(rp.clone())
+                        if s.demo_mode {
+                            s.plugin_active_config = .Some(PluginConfigSchema {
+                                kind: .Filter,
+                                id: rp.id.clone(),
+                                name: rp.name.clone(),
+                                enabled: rp.status is .Installed || rp.status is .Outdated,
+                                params: [
+                                    PluginParam { property: "OuterRadius", label: "Outer radius", kind: .Float, value: "4.0", default_value: "4.0", min_val: 0.0, max_val: 20.0, step: 0.5, description: "Distance before cursor follows at full speed." },
+                                    PluginParam { property: "InnerRadius", label: "Inner deadzone", kind: .Float, value: "0.6", default_value: "0.5", min_val: 0.0, max_val: 5.0, step: 0.1, description: "Ignore tiny hand tremor inside this radius." },
+                                    PluginParam { property: "SmoothOnHover", label: "Smooth while hovering", kind: .Bool, value: "true", default_value: "true", min_val: 0.0, max_val: 0.0, step: 0.0, description: "Keep the cursor steady before pressing down." },
+                                ],
+                                has_unsupported: false,
+                                error: "",
+                            })
+                        } else if !rp.package_folder.is_empty() {
+                            match read_plugin_config(device, .Filter, rp.package_folder, rp.name) {
+                                .Ok(cfg) => s.plugin_active_config = .Some(cfg)
+                                .Err(err) => {
+                                    s.plugin_active_config = .None
+                                    s.plugin_error = err
+                                }
+                            }
+                        } else {
+                            s.plugin_active_config = .None
+                        }
+                        return
+                    }
+                }
+            }
+        }
+        .ClosePluginConfig => {
+            s.plugin_active_config = .None
+            s.plugin_active_registry = .None
+            s.plugin_details_open = false
+            s.plugin_copy_notice = ""
+            s.plugin_error = ""
+        }
+        .TogglePluginDetails => {
+            s.plugin_details_open = !s.plugin_details_open
+        }
+        .UpdatePluginParam { property, value } => {
+            let next_cfg: Option<PluginConfigSchema> = .None
+            if s.plugin_active_config is .Some(cfg) {
+                let updated = cfg.clone()
+                for i in 0..updated.params.len() {
+                    if updated.params[i].property == property {
+                        updated.params[i].value = value
+                        break
+                    }
+                }
+                next_cfg = .Some(updated)
+            }
+            if next_cfg is .Some(uc) {
+                s.plugin_active_config = .Some(uc)
+            }
+        }
+        .SavePluginConfig => {
+            if s.plugin_active_config is .Some(cfg) {
+                if s.demo_mode {
+                    s.plugin_notice = "Saved ${cfg.name} settings (preview)."
+                    s.plugin_error = ""
+                    return
+                }
+                match write_plugin_config(device, cfg) {
+                    .Ok(updated) => {
+                        s.plugin_active_config = .Some(updated)
+                        s.plugin_error = ""
+                        s.plugin_notice = "Settings saved to OpenTabletDriver."
+                    }
+                    .Err(err) => s.plugin_error = err
+                }
+            }
+        }
+        .ResetPluginConfig => {
+            if s.plugin_active_config is .Some(cfg) {
+                if s.demo_mode {
+                    let reset_cfg = cfg.clone()
+                    for i in 0..reset_cfg.params.len() {
+                        reset_cfg.params[i].value = reset_cfg.params[i].default_value.clone()
+                    }
+                    s.plugin_active_config = .Some(reset_cfg)
+                    s.plugin_notice = "Reset to defaults (preview)."
+                    return
+                }
+                match reset_plugin_config(device, cfg.kind, cfg.id, cfg.name) {
+                    .Ok(fresh) => {
+                        s.plugin_active_config = .Some(fresh)
+                        s.plugin_error = ""
+                        s.plugin_notice = "Reset to defaults."
+                    }
+                    .Err(err) => s.plugin_error = err
+                }
+            }
+        }
+        .CopyAgentPrompt => {
+            let reg = match s.plugin_active_registry {
+                .Some(rp) => rp
+                .None => {
+                    let cname = match s.plugin_active_config {
+                        .Some(cfg) => cfg.name.clone()
+                        .None => "OpenTabletDriver Plugin"
+                    }
+                    let cid = match s.plugin_active_config {
+                        .Some(cfg) => cfg.id.clone()
+                        .None => ""
+                    }
+                    RegistryPlugin {
+                        id: cid, name: cname, owner: "OpenTabletDriver", description: "",
+                        version: "", installed_version: "", supported_driver_version: "",
+                        max_supported_driver_version: "", repository_url: "https://opentabletdriver.net/Plugins",
+                        download_url: "", wiki_url: "", sha256: "", license_id: "", category: "Filters",
+                        status: .Installed, compatible: true, incompatible_reason: "",
+                        release_notes_url: "", package_folder: "",
+                    }
+                }
+            }
+            let prompt = build_agent_integration_prompt(reg, s.plugin_active_config)
+            match copy_text_to_clipboard(prompt) {
+                .Ok(_) => s.plugin_copy_notice = "Prompt copied — paste into your coding agent."
+                .Err(err) => s.plugin_error = err
+            }
+        }
         .SetRotation { degrees } => {
             s.area.rotation = degrees
             s.area.dirty = true
             s.area.notice = ""
         }
+        .StartAreaDrag { x, y, draw_new, resize_ax, resize_ay, is_resize } => {
+            s.area_dragging = true
+            s.area_draw_mode = draw_new || is_resize
+            s.area_resize_mode = is_resize
+            s.area_drag_anchor_x = if is_resize { resize_ax } else { x }
+            s.area_drag_anchor_y = if is_resize { resize_ay } else { y }
+            if !draw_new && !is_resize {
+                // Preserve exact grab offset so dragging feels 1:1 with zero snapping
+                s.area_grab_dx = s.area.tablet_x - x
+                s.area_grab_dy = s.area.tablet_y - y
+            } else {
+                s.area_grab_dx = 0.0
+                s.area_grab_dy = 0.0
+            }
+        }
+        .UpdateAreaDrag { x, y } => {
+            if !s.area_dragging { return }
+            let (full_w, full_h, min_y, usable_h) = usable_area_bounds(s)
+            if s.area_draw_mode {
+                let ax = s.area_drag_anchor_x
+                let ay = if s.area_drag_anchor_y < min_y { min_y } else { s.area_drag_anchor_y }
+                let cx = if x < 0.0 { 0.0 } else if x > full_w { full_w } else { x }
+                let cy = if y < min_y { min_y } else if y > full_h { full_h } else { y }
+                let dx = cx - ax
+                let dy = cy - ay
+                let abs_dx = if dx < 0.0 { -dx } else { dx }
+                let abs_dy = if dy < 0.0 { -dy } else { dy }
+                let nw = if abs_dx < 12.0 { 12.0 } else if abs_dx > full_w { full_w } else { abs_dx }
+                let nh = if abs_dy < 12.0 { 12.0 } else if abs_dy > usable_h { usable_h } else { abs_dy }
+                let x0 = if dx >= 0.0 { ax } else { ax - nw }
+                let y0 = if dy >= 0.0 { ay } else { ay - nh }
+                let clamped_x0 = if x0 < 0.0 { 0.0 } else if x0 + nw > full_w { full_w - nw } else { x0 }
+                let clamped_y0 = if y0 < min_y { min_y } else if y0 + nh > full_h { full_h - nh } else { y0 }
+                s.area.tablet_w = nw
+                s.area.tablet_h = nh
+                s.area.tablet_x = clamped_x0 + nw * 0.5
+                s.area.tablet_y = clamped_y0 + nh * 0.5
+            } else {
+                s.area.tablet_x = x + s.area_grab_dx
+                s.area.tablet_y = y + s.area_grab_dy
+                clamp_area_to_usable(mut s)
+            }
+            s.area.area_mode = "Custom"
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .EndAreaDrag => {
+            s.area_dragging = false
+            s.area_draw_mode = false
+            s.area_resize_mode = false
+        }
+        .CenterArea => {
+            let (full_w, _full_h, min_y, usable_h) = usable_area_bounds(s)
+            s.area.tablet_x = full_w * 0.5
+            s.area.tablet_y = min_y + usable_h * 0.5
+            clamp_area_to_usable(mut s)
+            s.area.dirty = true
+            s.area.notice = ""
+        }
         .SetAreaMode { mode } => {
+            let (full_w, full_h, min_y, usable_h) = usable_area_bounds(s)
+            s.area.full_w = full_w
+            s.area.full_h = full_h
             s.area.area_mode = mode.clone()
             if eq_ignore_ascii_case(mode, "Full Area") {
-                s.area.tablet_w = s.area.full_w
-                s.area.tablet_h = s.area.full_h
-                s.area.tablet_x = s.area.full_w * 0.5
-                s.area.tablet_y = s.area.full_h * 0.5
+                s.area.tablet_w = full_w
+                s.area.tablet_h = usable_h
+                s.area.tablet_x = full_w * 0.5
+                s.area.tablet_y = min_y + usable_h * 0.5
                 s.area.lock_aspect_ratio = false
             } else if eq_ignore_ascii_case(mode, "Screen Ratio") {
-                s.area.tablet_w = s.area.full_w
-                s.area.tablet_h = s.area.full_w * 9.0 / 16.0
-                if s.area.tablet_h > s.area.full_h {
-                    s.area.tablet_h = s.area.full_h
-                    s.area.tablet_w = s.area.full_h * 16.0 / 9.0
+                s.area.tablet_w = full_w
+                s.area.tablet_h = full_w * 9.0 / 16.0
+                if s.area.tablet_h > usable_h {
+                    s.area.tablet_h = usable_h
+                    s.area.tablet_w = usable_h * 16.0 / 9.0
                 }
-                s.area.tablet_x = s.area.full_w * 0.5
-                s.area.tablet_y = s.area.full_h * 0.5
+                s.area.tablet_x = full_w * 0.5
+                s.area.tablet_y = min_y + usable_h * 0.5
                 s.area.lock_aspect_ratio = true
             }
             s.area.dirty = true
             s.area.notice = ""
         }
         .AdjustAreaScale { scale_pct } => {
+            let (full_w, full_h, min_y, usable_h) = usable_area_bounds(s)
+            s.area.full_w = full_w
+            s.area.full_h = full_h
             let pct = if scale_pct < 25 { 25 } else if scale_pct > 100 { 100 } else { scale_pct }
             let frac = pct.to_f64() / 100.0
             s.area.area_mode = if pct == 100 { "Full Area" } else { "Custom" }
-            s.area.tablet_w = s.area.full_w * frac
+            s.area.tablet_w = full_w * frac
             s.area.tablet_h = if s.area.lock_aspect_ratio {
                 let h = s.area.tablet_w * 9.0 / 16.0
-                if h > s.area.full_h { s.area.full_h } else { h }
+                if h > usable_h { usable_h } else { h }
             } else {
-                s.area.full_h * frac
+                usable_h * frac
             }
-            s.area.tablet_x = s.area.full_w * 0.5
-            s.area.tablet_y = s.area.full_h * 0.5
+            s.area.tablet_x = full_w * 0.5
+            s.area.tablet_y = min_y + usable_h * 0.5
             s.area.dirty = true
             s.area.notice = ""
         }
@@ -476,6 +884,16 @@ pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs 
             s.area.area_limiting = !s.area.area_limiting
             s.area.dirty = true
             s.area.notice = ""
+        }
+        .ToggleAvoidSoftKeys => {
+            s.area.avoid_soft_keys = !s.area.avoid_soft_keys
+            clamp_area_to_usable(mut s)
+            s.area.dirty = true
+            s.area.notice = if s.area.avoid_soft_keys {
+                "Soft-key strip reserved."
+            } else {
+                "Full surface unlocked — you can extend over soft keys."
+            }
         }
         .SetOutputMode { mode } => {
             s.area.output_mode = mode
@@ -648,22 +1066,6 @@ pub fn main() -> u8 {
         }
 
         let devices = discover_devices(devices_root)
-        if !demo {
-            let live_names = discover_otd_tablets()
-            for i in 0..live_names.len() {
-                let name = live_names[i]
-                let exists = false
-                for j in 0..devices.len() {
-                    if eq_ignore_ascii_case(devices[j].otd.tablet_name, name) {
-                        exists = true
-                        break
-                    }
-                }
-                if !exists {
-                    devices.push(generic_otd_device(name))
-                }
-            }
-        }
         let active_ix: u64 = 0u64
         if !want_device.is_empty() {
             for i in 0..devices.len() {
@@ -682,6 +1084,9 @@ pub fn main() -> u8 {
             }
         }
 
+        let pid_path = register_panel_pid()
+        defer { unregister_panel_pid(pid_path) }
+
         let floating = !standard_window
         let state = AppState {
             devices,
@@ -693,12 +1098,9 @@ pub fn main() -> u8 {
         let dev = active_device(state)
         init_device_state(mut state, dev)
 
-        let pid_path = register_panel_pid()
-        defer { unregister_panel_pid(pid_path) }
-
         provide { ui.WindowHost, ui.WaylandHost } {
-            let win_w: f32 = if floating { 1212.0 } else { 1240.0 }
-            let win_h: f32 = if floating { 812.0 } else { 820.0 }
+            let win_w: f32 = if floating { 1160.0 } else { 1200.0 }
+            let win_h: f32 = if floating { 760.0 } else { 780.0 }
             let sh = if floating {
                 ui.Window.open_layer(
                     win_w,
@@ -730,10 +1132,12 @@ pub fn main() -> u8 {
             }
             state.device_images = move dev_imgs
             state.icons = load_coolicons(mut sh)
-            let (scr_id, scr_w, scr_h) = load_screen_preview(mut sh)
-            state.screen_img = scr_id
-            state.screen_img_w = if scr_w > 1.0 { scr_w } else { 16.0 }
-            state.screen_img_h = if scr_h > 1.0 { scr_h } else { 9.0 }
+            if want_tab is .Area {
+                let (scr_id, scr_w, scr_h) = load_screen_preview(mut sh)
+                state.screen_img = scr_id
+                state.screen_img_w = if scr_w > 1.0 { scr_w } else { 16.0 }
+                state.screen_img_h = if scr_h > 1.0 { scr_h } else { 9.0 }
+            }
 
             let w = ui.Scene.open<Msg>(512, win_w, win_h)
             sh.run_with(mut w, mut state, 16u64, draw_app) { mut s, move msg, move cmds =>

@@ -132,8 +132,16 @@ priv fn style_seg_btn(active: bool) -> ui.Style {
         pad: ui.Insets.xy(10.0, 4.0),
         font: if active { font_small_semi() } else { font_small() },
         animate: true,
-        inherit_hover: true,
     }
+}
+
+priv fn short_display_label(raw: str, ix: u64) -> str {
+    let lower = ascii_lower(raw)
+    if lower.contains("virtual") { return "Virtual" }
+    if lower.contains("edp-") { return "Laptop" }
+    if lower.contains("hdmi") { return "HDMI" }
+    if lower.contains("dp-") { return "DisplayPort" }
+    "Display ${ix + 1u64}"
 }
 
 priv fn draw_projection_stage(s: AppState, device: DeviceSpec, rot: i64, is_rel: bool, mut v: ui.View<Msg>) {
@@ -163,13 +171,25 @@ priv fn draw_projection_stage(s: AppState, device: DeviceSpec, rot: i64, is_rel:
     let fw = if has_bounds { device.soft_bounds.width * fit_scale } else { tab_w * 0.74 }
     let fh = if has_bounds { device.soft_bounds.height * fit_scale } else { tab_h * 0.78 }
 
-    // Live active working area rectangle scaled to full_w × full_h
+    // Soft-key / touch-key strip reservation (when enabled & Avoid soft keys is on, active area cannot overlap it)
+    let soft_on = s.area.avoid_soft_keys && s.draft.global.has_soft_zones && s.draft.global.soft_zones.enabled
+    let soft_pct: f32 = if soft_on && s.draft.global.soft_zones.has_height_percent {
+        clamp_f32(s.draft.global.soft_zones.height_percent.to_f32(), 1.0, 25.0)
+    } else if soft_on {
+        6.0
+    } else {
+        0.0
+    }
+    let soft_h = fh * (soft_pct / 100.0)
+
+    // Live active working area rectangle scaled to full_w × full_h (clamped below touch keys)
     let safe_full_w = if s.area.full_w > 1.0 { s.area.full_w } else { 254.0 }
     let safe_full_h = if s.area.full_h > 1.0 { s.area.full_h } else { 158.75 }
     let frac_w = clamp_f32((s.area.tablet_w / safe_full_w).to_f32(), 0.08, 1.0)
-    let frac_h = clamp_f32((s.area.tablet_h / safe_full_h).to_f32(), 0.08, 1.0)
+    let frac_h = clamp_f32((s.area.tablet_h / safe_full_h).to_f32(), 0.08, 1.0 - soft_pct / 100.0)
+    let min_cy_frac = soft_pct / 100.0 + frac_h * 0.5
     let frac_cx = clamp_f32((s.area.tablet_x / safe_full_w).to_f32(), frac_w * 0.5, 1.0 - frac_w * 0.5)
-    let frac_cy = clamp_f32((s.area.tablet_y / safe_full_h).to_f32(), frac_h * 0.5, 1.0 - frac_h * 0.5)
+    let frac_cy = clamp_f32((s.area.tablet_y / safe_full_h).to_f32(), min_cy_frac, 1.0 - frac_h * 0.5)
 
     let aw = fw * frac_w
     let ah = fh * frac_h
@@ -281,6 +301,19 @@ priv fn draw_projection_stage(s: AppState, device: DeviceSpec, rot: i64, is_rel:
                     )
                 }
 
+                // Reserved touch-key / soft-key strip visual exclusion zone
+                if soft_on && soft_h > 1.0 {
+                    fill_rect_c(mut c, fx, fy, fw, soft_h, ui.Color.srgb(216u8, 59u8, 56u8, 0.14))
+                    stroke_dashed_rect_c(
+                        mut c,
+                        fx,
+                        fy,
+                        fw,
+                        soft_h,
+                        ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(216u8, 59u8, 56u8, 0.52) },
+                    )
+                }
+
                 // Active tablet working area: light 8% tint + crisp 1.5px Signal Red outline
                 fill_rect_c(mut c, ax, ay, aw, ah, ui.Color.srgb(216u8, 59u8, 56u8, 0.08))
                 if is_rel {
@@ -313,6 +346,63 @@ priv fn draw_projection_stage(s: AppState, device: DeviceSpec, rot: i64, is_rel:
                 pad: ui.Insets { left: 0.0, top: scr_y + scr_h + 11.0, right: 0.0, bottom: 0.0, specified: true },
             }) { mut v =>
                 v.text("pm_txt", mid_label, v.style(style_text(c_muted_fg(), font_mono_xs())))
+            }
+
+            // Layer 5: Dedicated top interactive hit layer over the tablet surface
+            // Drag corner handles to resize · Drag inside to move · Drag outside to draw a new freeform area
+            let area_dragging = s.area_dragging
+            v.row("proj_drag_pos", ui.Box {
+                w: .Fixed { pt: stage_w },
+                h: .Fixed { pt: stage_h },
+                pad: ui.Insets { left: fx, top: fy, right: 0.0, bottom: 0.0, specified: true },
+            }) { mut v =>
+                v.rect("proj_drag_hit", ui.Box { w: .Fixed { pt: fw }, h: .Fixed { pt: fh } })
+            }
+            let drag_mask = ui.InputMask.of(.Down).with(.Move).with(.Up).with(.Cancel)
+            v.on_input_masked(drag_mask) { move ev =>
+                let lx = clamp_f32((ev.x - fx) / fw, 0.0, 1.0)
+                let ly = clamp_f32((ev.y - fy) / fh, 0.0, 1.0)
+                let tx_mm = lx.to_f64() * safe_full_w
+                let ty_mm = ly.to_f64() * safe_full_h
+                let inside_tab = ev.x >= fx && ev.x <= fx + fw && ev.y >= fy && ev.y <= fy + fh
+                let inside_rect = ev.x >= ax && ev.x <= ax + aw && ev.y >= ay && ev.y <= ay + ah
+                let hit_r: f32 = 16.0
+                let d_tl = (ev.x - ax) * (ev.x - ax) + (ev.y - ay) * (ev.y - ay) <= hit_r * hit_r
+                let d_tr = (ev.x - (ax + aw)) * (ev.x - (ax + aw)) + (ev.y - ay) * (ev.y - ay) <= hit_r * hit_r
+                let d_bl = (ev.x - ax) * (ev.x - ax) + (ev.y - (ay + ah)) * (ev.y - (ay + ah)) <= hit_r * hit_r
+                let d_br = (ev.x - (ax + aw)) * (ev.x - (ax + aw)) + (ev.y - (ay + ah)) * (ev.y - (ay + ah)) <= hit_r * hit_r
+                let rx0 = s.area.tablet_x - s.area.tablet_w * 0.5
+                let rx1 = s.area.tablet_x + s.area.tablet_w * 0.5
+                let ry0 = s.area.tablet_y - s.area.tablet_h * 0.5
+                let ry1 = s.area.tablet_y + s.area.tablet_h * 0.5
+                match ev.kind {
+                    .Down { button, .. } => {
+                        if button is .Left && inside_tab {
+                            if d_tl { .Send(Msg.StartAreaDrag { x: tx_mm, y: ty_mm, draw_new: false, resize_ax: rx1, resize_ay: ry1, is_resize: true }) }
+                            else if d_tr { .Send(Msg.StartAreaDrag { x: tx_mm, y: ty_mm, draw_new: false, resize_ax: rx0, resize_ay: ry1, is_resize: true }) }
+                            else if d_bl { .Send(Msg.StartAreaDrag { x: tx_mm, y: ty_mm, draw_new: false, resize_ax: rx1, resize_ay: ry0, is_resize: true }) }
+                            else if d_br { .Send(Msg.StartAreaDrag { x: tx_mm, y: ty_mm, draw_new: false, resize_ax: rx0, resize_ay: ry0, is_resize: true }) }
+                            else { .Send(Msg.StartAreaDrag { x: tx_mm, y: ty_mm, draw_new: !inside_rect, resize_ax: 0.0, resize_ay: 0.0, is_resize: false }) }
+                        } else {
+                            .Pass
+                        }
+                    }
+                    .Move => {
+                        if area_dragging {
+                            .Send(Msg.UpdateAreaDrag { x: tx_mm, y: ty_mm })
+                        } else {
+                            .Pass
+                        }
+                    }
+                    .Up { .. } | .Cancel => {
+                        if area_dragging {
+                            .Send(Msg.EndAreaDrag)
+                        } else {
+                            .Pass
+                        }
+                    }
+                    _ => .Pass
+                }
             }
         }
     }
@@ -350,13 +440,13 @@ pub fn draw_area_view(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
                 if s.area.displays.len() > 1u64 {
                     v.row("ar_disp_seg", ui.Box { w: .Hug, gap: 2.0, style: track_st }) { mut v =>
                         for i in 0..s.area.displays.len() {
-                            let d_lbl = s.area.displays[i]
+                            let d_lbl = short_display_label(s.area.displays[i], i)
                             let d_ix = i.to_i64()
                             v.button_styled("disp_$i", d_lbl, v.style(style_seg_btn(s.area.display_index == d_ix)), Msg.SelectDisplay { index: d_ix })
                         }
                     }
                 } else if !s.area.displays.is_empty() {
-                    v.text("disp_single", s.area.displays[0], v.style(style_text(c_muted_fg(), font_mono_xs())))
+                    v.text("disp_single", short_display_label(s.area.displays[0], 0u64), v.style(style_text(c_muted_fg(), font_mono_xs())))
                 }
                 v.button_styled("ar_ref_top", "Refresh", v.style(style_btn_outline(false)), Msg.RefreshAreaSettings)
             }
@@ -397,6 +487,7 @@ pub fn draw_area_view(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
                         v.button_styled("area_ratio", "Screen Ratio", v.style(style_seg_btn(is_ratio)), Msg.SetAreaMode { mode: "Screen Ratio" })
                         v.button_styled("area_75", "75%", v.style(style_seg_btn(is_75)), Msg.AdjustAreaScale { scale_pct: 75 })
                         v.button_styled("area_50", "50%", v.style(style_seg_btn(is_50)), Msg.AdjustAreaScale { scale_pct: 50 })
+                        v.button_styled("area_ctr", "Center", v.style(style_seg_btn(false)), Msg.CenterArea)
                     }
                 }
 
@@ -435,6 +526,12 @@ pub fn draw_area_view(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
                     v.row("sw_lim_grp", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
                         draw_switch(mut v, "sw_limit", s.area.area_limiting, Msg.ToggleAreaLimiting)
                         v.text("lim_t", "Area limiting", semi_st)
+                    }
+                    if device.caps.soft_keys && s.draft.global.has_soft_zones && s.draft.global.soft_zones.enabled {
+                        v.row("sw_soft_grp", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+                            draw_switch(mut v, "sw_avoid_soft", s.area.avoid_soft_keys, Msg.ToggleAvoidSoftKeys)
+                            v.text("soft_t", "Avoid soft keys", semi_st)
+                        }
                     }
                 }
 

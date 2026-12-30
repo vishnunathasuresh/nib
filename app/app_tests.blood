@@ -132,3 +132,111 @@ test "device manifest rejects path traversal" {
     bad_asset.assets.tablet_image = "../../etc/passwd"
     assert validate_device_manifest(bad_asset) is .Some(_)
 }
+
+test "working area drag, resize, soft-zone clamping, gamma drag, and action_label work" {
+    assert action_label("MouseLeft") == "Left click"
+    assert action_label("MouseRight") == "Right click"
+    assert action_label("ScrollDown") == "Scroll down"
+    assert is_pointer_action("MouseMiddle")
+    assert !is_pointer_action("Control+Z")
+
+    provide { std.sys.Host } {
+        let dev = huion_hs610_default()
+        let s = AppState {
+            devices: [dev],
+            active_device_ix: 0u64,
+            saved: demo_settings(),
+            draft: demo_settings(),
+            area: AreaConfig {
+                full_w: 254.0,
+                full_h: 158.75,
+                tablet_w: 120.0,
+                tablet_h: 80.0,
+                tablet_x: 127.0,
+                tablet_y: 80.0,
+            },
+            demo_mode: true,
+        }
+        let c0 = ui.Cmds<Msg>.new()
+        // Move preserves grab offset (1:1 dragging, no jump to cursor center)
+        handle_msg(mut s, Msg.StartAreaDrag { x: 100.0, y: 70.0, draw_new: false, resize_ax: 0.0, resize_ay: 0.0, is_resize: false }, mut c0)
+        assert s.area_grab_dx > 26.9 && s.area_grab_dx < 27.1
+        handle_msg(mut s, Msg.UpdateAreaDrag { x: 120.0, y: 90.0 }, mut c0)
+        assert s.area.tablet_x > 146.9 && s.area.tablet_x < 147.1
+        assert s.area.tablet_y > 99.9 && s.area.tablet_y < 100.1
+        handle_msg(mut s, Msg.EndAreaDrag, mut c0)
+        assert !s.area_dragging
+
+        // Resize corner right-to-left keeps anchor pinned on right edge
+        handle_msg(mut s, Msg.StartAreaDrag { x: 100.0, y: 60.0, draw_new: false, resize_ax: 200.0, resize_ay: 120.0, is_resize: true }, mut c0)
+        handle_msg(mut s, Msg.UpdateAreaDrag { x: 120.0, y: 70.0 }, mut c0)
+        assert s.area.tablet_w > 79.9 && s.area.tablet_w < 80.1
+        assert s.area.tablet_h > 49.9 && s.area.tablet_h < 50.1
+        assert s.area.tablet_x > 159.9 && s.area.tablet_x < 160.1
+        handle_msg(mut s, Msg.EndAreaDrag, mut c0)
+
+        // Enabling soft zones reserves top strip and Full Area never overlaps touch keys
+        s.draft.global.has_soft_zones = true
+        s.draft.global.soft_zones.has_enabled = true
+        s.draft.global.soft_zones.enabled = true
+        s.draft.global.soft_zones.has_height_percent = true
+        s.draft.global.soft_zones.height_percent = 10.0
+        assert s.area.avoid_soft_keys
+        handle_msg(mut s, Msg.SetAreaMode { mode: "Full Area" }, mut c0)
+        let min_y = 158.75 * 0.10
+        assert (s.area.tablet_y - s.area.tablet_h * 0.5) >= min_y - 0.01
+
+        // Turning Avoid soft keys OFF lets Full Area extend to the max physical tablet height
+        handle_msg(mut s, Msg.ToggleAvoidSoftKeys, mut c0)
+        assert !s.area.avoid_soft_keys
+        handle_msg(mut s, Msg.SetAreaMode { mode: "Full Area" }, mut c0)
+        assert s.area.tablet_h > 158.74 && s.area.tablet_h < 158.76
+        assert (s.area.tablet_y - s.area.tablet_h * 0.5) < 0.01
+
+        // Turning Avoid soft keys back ON immediately re-clamps below the soft-key strip
+        handle_msg(mut s, Msg.ToggleAvoidSoftKeys, mut c0)
+        assert s.area.avoid_soft_keys
+        assert (s.area.tablet_y - s.area.tablet_h * 0.5) >= min_y - 0.01
+
+        // Gamma drag updates draft gamma cleanly and clears flag on release
+        handle_msg(mut s, Msg.SetGammaDrag { active: true, gamma: 1.85 }, mut c0)
+        assert s.gamma_dragging
+        let g = effective_pressure_gamma(s.draft, .None)
+        assert g > 1.84 && g < 1.86
+        handle_msg(mut s, Msg.SetGammaDrag { active: false, gamma: 1.85 }, mut c0)
+        assert !s.gamma_dragging
+
+        // Discard is a safe no-op when clean
+        handle_msg(mut s, Msg.Save, mut c0)
+        assert !is_dirty(s)
+        s.notice = ""
+        handle_msg(mut s, Msg.Discard, mut c0)
+        assert s.notice.is_empty()
+
+        // Curated Discover catalog loads instantly with 6 real plugins
+        let cat = demo_plugin_catalog("0.6.8")
+        assert cat.plugins.len() == 6u64
+    }
+}
+
+test "headless UI renders Area and Discover subview cleanly" {
+    let state = AppState {
+        devices: [huion_hs610_default()],
+        active_device_ix: 0u64,
+        saved: demo_settings(),
+        draft: demo_settings(),
+        status: DeviceStatus { connected: true, filter_loaded: true, running_apps: ["org.kde.krita"] },
+        tab: .Area,
+        plugins: .Some(demo_plugin_snapshot(huion_hs610_default())),
+        plugin_catalog: .Some(demo_plugin_catalog("0.6.8")),
+        plugin_subview: .Discover,
+        demo_mode: true,
+    }
+    let w = ui.Scene.open<Msg>(512, 1160.0, 760.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText { advance: 8.0 }
+    let _ = w.step_with(state, mut sh, text, draw_app)
+    state.tab = .Plugins
+    let _ = w.step_with(state, mut sh, text, draw_app)
+    assert state.plugin_subview is .Discover
+}

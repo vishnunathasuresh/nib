@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Universal installer for Tablet Controls (Blood Native + OpenTabletDriver).
+# Universal installer for nib (Blood Native + OpenTabletDriver).
 # - Detects connected USB drawing tablets (or accepts --device <slug>)
 # - If the device is integrated in devices/, builds & installs the native app,
 #   desktop entry, shared device registry, OTD filter plugin, and starter config.
@@ -39,7 +39,7 @@ EOF
   esac
 done
 
-echo "==> Tablet Controls Installer"
+echo "==> nib Installer"
 
 # 1. Discover integrated devices from devices/*/device.json
 list_integrated_devices() {
@@ -193,6 +193,7 @@ fi
 mkdir -p "$BIN_DIR" "$DATA_DIR" "$CFG_DIR"
 
 install -m 755 "$ROOT/tablet-controls" "$BIN_DIR/tablet-controls"
+ln -sf "$BIN_DIR/tablet-controls" "$BIN_DIR/nib"
 rm -rf "$DATA_DIR/devices" "$DATA_DIR/icons" "$DATA_DIR/apps"
 cp -r "$ROOT/devices" "$DATA_DIR/devices"
 if [ -d "$ROOT/app/assets/icons" ]; then
@@ -204,17 +205,26 @@ fi
 
 if [ "$OS_NAME" = "Linux" ]; then
   APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-  mkdir -p "$APP_DIR"
-  cat > "$APP_DIR/tablet-controls.desktop" <<EOF
+  ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+  mkdir -p "$APP_DIR" "$ICON_DIR"
+  if [ -f "$ROOT/assets/brand/icon-256.png" ]; then
+    install -m 644 "$ROOT/assets/brand/icon-256.png" "$ICON_DIR/nib.png"
+  fi
+  rm -f "$APP_DIR/tablet-controls.desktop"
+  cat > "$APP_DIR/nib.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=tablet controls
+Name=nib
+GenericName=Drawing Tablet Controller
 Comment=Your tablet. Your terms.
-Exec=$BIN_DIR/tablet-controls
-Icon=$ROOT/assets/brand/icon-256.png
+Exec=$BIN_DIR/nib
+Icon=nib
 Terminal=false
+StartupWMClass=nib
 Categories=Settings;HardwareSettings;Graphics;
 EOF
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" || true
+  command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor" || true
 fi
 
 # 6. Initialize settings.json if absent
@@ -243,7 +253,7 @@ elif [ "$SKIP_PLUGIN" -eq 0 ]; then
 fi
 
 echo ""
-echo "Installed Tablet Controls for ${DEV_NAME}!"
+echo "Installed nib for ${DEV_NAME}!"
 echo "  Binary:   $BIN_DIR/tablet-controls"
 echo "  Devices:  $DATA_DIR/devices"
 echo "  Settings: $CFG_DIR/settings.json"

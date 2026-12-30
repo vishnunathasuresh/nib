@@ -65,8 +65,7 @@ pub fn draw_ring_editor(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
                             pad: ui.Insets.xy(10.0, 5.0),
                             font: font_small_semi(),
                             animate: true,
-                            inherit_hover: true,
-                        })
+                                            })
                         v.button_styled("rmode_$i", m.label, tab_st, Msg.SelectRingMode { ix: i })
                     }
                 }
@@ -113,14 +112,12 @@ priv fn draw_binding_card(
         radius: 5.0,
         pad: ui.Insets.xy(8.0, 3.0),
         animate: true,
-        inherit_hover: true,
     })
     let val_st = v.style(ui.Style {
         color: .Some(if selected { c_primary() } else { c_fg() }),
         hover_color: .Some(c_primary()),
         pressed_color: .Some(c_primary()),
         font: if selected { font_small_semi() } else { font_xs() },
-        inherit_hover: true,
     })
     v.row(key, ui.Box {
         w: .Hug,
@@ -135,11 +132,11 @@ priv fn draw_binding_card(
 }
 
 pub fn draw_tablet_stage(s: AppState, device: DeviceSpec, is_soft: bool, mut v: ui.View<Msg>) {
-    // Scale the 986x566 reference scene neatly to fit the main workspace (~820x470)
-    let scale: f32 = if is_soft { 0.66 } else { 0.84 }
+    // Scale the 986x566 reference scene neatly so the entire tablet fits cleanly above the fold
+    let scale: f32 = if is_soft { 0.62 } else { 0.68 }
     let sw = device.assets.tablet_scene_width * scale
     let sh = device.assets.tablet_scene_height * scale
-    let photo_shift = if is_soft { -60.0 * scale } else { 0.0 }
+    let photo_shift: f32 = if is_soft { -60.0 * scale } else { 26.0 }
     let tx = device.assets.tablet_offset_x * scale + photo_shift
     let ty = device.assets.tablet_offset_y * scale
     let tw = device.assets.tablet_width * scale
@@ -218,10 +215,10 @@ pub fn draw_tablet_stage(s: AppState, device: DeviceSpec, is_soft: bool, mut v: 
                     for i in 0..device.express.len() {
                         let k = device.express[i]
                         let cy = (if i < 6u64 { 58.0 + i.to_f32() * 31.0 } else { 336.0 + (i - 6u64).to_f32() * 31.0 }) * scale
-                        let bend = (144.0 + (i % 2u64).to_f32() * 43.0) * scale
+                        let bend = (144.0 + (i % 2u64).to_f32() * 43.0) * scale + photo_shift
                         let kx = tx + k.x * scale
                         let ky = ty + k.y * scale
-                        let x0 = 122.0 * scale
+                        let x0 = 122.0 * scale + photo_shift + 4.0
                         c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(bend, cy), line_st)
                         c.line(ui.canvas.Pt.new(bend, cy), ui.canvas.Pt.new(kx - 9.0 * scale, ky), line_st)
                         c.line(ui.canvas.Pt.new(kx - 9.0 * scale, ky), ui.canvas.Pt.new(kx, ky), line_st)
@@ -251,7 +248,7 @@ pub fn draw_tablet_stage(s: AppState, device: DeviceSpec, is_soft: bool, mut v: 
                     let val = effective_binding(s.draft, device, s.active_profile, k.id)
                     let is_sel = s.binding_editor.open && eq_ignore_ascii_case(s.binding_editor.control_id, k.id)
                     v.row("ecard_pos_$i", ui.Box {
-                        w: .Fixed { pt: 118.0 * scale },
+                        w: .Fixed { pt: 118.0 * scale + photo_shift - 2.0 },
                         h: .Fixed { pt: sh },
                         align: .Start,
                         justify: .End,
@@ -280,8 +277,7 @@ pub fn draw_tablet_stage(s: AppState, device: DeviceSpec, is_soft: bool, mut v: 
                     border_w: 1.0,
                     radius: 9.0,
                     animate: true,
-                    inherit_hover: true,
-                })
+                            })
                 v.row("hspot_pos_$i", ui.Box {
                     w: .Fixed { pt: sw },
                     h: .Fixed { pt: sh },
@@ -379,19 +375,14 @@ pub fn draw_soft_ledger(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
                         radius: 7.0,
                         pad: ui.Insets.xy(10.0, 7.0),
                         animate: true,
-                        inherit_hover: true,
                     })
                     let num_st = v.style(ui.Style {
                         color: .Some(if is_sel { c_accent_fg() } else { c_fg() }),
-                        hover_color: .Some(c_accent_fg()),
                         font: font_num_small_semi(),
-                        inherit_hover: true,
                     })
                     let act_st = v.style(ui.Style {
                         color: .Some(if is_sel { c_primary() } else { c_muted_fg() }),
-                        hover_color: .Some(c_primary()),
                         font: font_xs(),
-                        inherit_hover: true,
                     })
                     v.col("sc_$i", ui.Box { gap: 2.0, style: card_st }) { mut v =>
                         v.on_click(Msg.OpenBinding { id: k.id.clone(), label: k.label.clone(), mark: k.mark.clone(), group: .SoftKeys })

@@ -1,6 +1,5 @@
 namespace tablet_controls
 
-@derive(Copy)
 pub struct IconSet {
     pub brand_mark: ui.ImageId = ui.ImageId.none()
     pub tablet_primary: ui.ImageId = ui.ImageId.none()

@@ -63,7 +63,6 @@ priv fn style_pen_seg_btn(active: bool) -> ui.Style {
         pad: ui.Insets.xy(10.0, 4.0),
         font: if active { font_small_semi() } else { font_small() },
         animate: true,
-        inherit_hover: true,
     }
 }
 
@@ -123,6 +122,7 @@ pub fn draw_pressure_editor(s: AppState, mut v: ui.View<Msg>) {
                     v.text("y50", "50%", xs_st)
                     v.text("y0", "0%", xs_st)
                 }
+                v.stack("curve_stack", ui.Box { w: .Fixed { pt: 514.0 }, h: .Fixed { pt: 236.0 } }) { mut v =>
                 v.canvas_static("curve_canvas", ui.Size { w: 514.0, h: 236.0 }) { mut c =>
                     let cw: f32 = 514.0
                     let ch: f32 = 236.0
@@ -193,6 +193,41 @@ pub fn draw_pressure_editor(s: AppState, mut v: ui.View<Msg>) {
                     fill_circle_p(mut c, mx, my, 5.0, c_primary())
                     fill_circle_p(mut c, mx, my, 2.6, c_surface())
                 }
+                v.rect("curve_hit", ui.Box { w: .Fixed { pt: 514.0 }, h: .Fixed { pt: 236.0 } })
+                }
+                let curve_dragging = s.gamma_dragging
+                let drag_mask = ui.InputMask.of(.Down).with(.Move).with(.Up).with(.Cancel)
+                v.on_input_masked(drag_mask) { move ev =>
+                    let h = if ev.rect.h > 1.0 { ev.rect.h } else { 236.0 }
+                    let raw_out = 1.0 - (ev.y / h)
+                    let out_y = if raw_out < 0.06 { 0.06 } else if raw_out > 0.94 { 0.94 } else { raw_out }
+                    let g_raw = std.f64.ln(out_y.to_f64()) / std.f64.ln(0.5)
+                    let next_g = if g_raw < 0.25 { 0.25 } else if g_raw > 4.0 { 4.0 } else { g_raw }
+                    match ev.kind {
+                        .Down { button, .. } => {
+                            if button is .Left {
+                                .Send(Msg.SetGammaDrag { active: true, gamma: next_g })
+                            } else {
+                                .Pass
+                            }
+                        }
+                        .Move => {
+                            if curve_dragging {
+                                .Send(Msg.SetGammaDrag { active: true, gamma: next_g })
+                            } else {
+                                .Pass
+                            }
+                        }
+                        .Up { .. } | .Cancel => {
+                            if curve_dragging {
+                                .Send(Msg.SetGammaDrag { active: false, gamma: next_g })
+                            } else {
+                                .Pass
+                            }
+                        }
+                        _ => .Pass
+                    }
+                }
             }
             v.row("x_axis_lbl", ui.Box { w: .Fixed { pt: 556.0 }, justify: .SpaceBetween, pad: ui.Insets { left: 42.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
                 v.text("x0", "0%", xs_st)
@@ -211,19 +246,19 @@ pub fn draw_pressure_editor(s: AppState, mut v: ui.View<Msg>) {
             v.col("g_slider_blk", ui.Box { gap: 4.0 }) { mut v =>
                 v.row("g_bar_wrap", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
                     v.button_styled("g_dec", "−", v.style(style_btn_outline(false)), Msg.SetGamma { gamma: if gamma - 0.05 < 0.25 { 0.25 } else { gamma - 0.05 } })
-                    v.stack("g_track_box", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 16.0 } }) { mut v =>
+                    v.stack("g_track_box", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 24.0 } }) { mut v =>
                         v.row("g_track_bg_pos", ui.Box {
                             w: .Fixed { pt: track_w },
-                            h: .Fixed { pt: 16.0 },
+                            h: .Fixed { pt: 24.0 },
                             align: .Center,
                         }) { mut v =>
                             v.stack("g_track", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(c_secondary()), radius: 2.0 }) }) { mut v =>
-                                v.rect("g_fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(c_primary()), radius: 2.0, animate: true }) })
+                                v.rect("g_fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(c_primary()), radius: 2.0 }) })
                             }
                         }
                         v.row("g_thumb_pos", ui.Box {
                             w: .Fixed { pt: track_w },
-                            h: .Fixed { pt: 16.0 },
+                            h: .Fixed { pt: 24.0 },
                             align: .Center,
                             pad: ui.Insets { left: thumb_x, top: 0.0, right: 0.0, bottom: 0.0, specified: true },
                         }) { mut v =>
@@ -238,9 +273,40 @@ pub fn draw_pressure_editor(s: AppState, mut v: ui.View<Msg>) {
                                     shadow_blur: 6.0,
                                     shadow_dy: 1.0,
                                     shadow_alpha: 0.16,
-                                    animate: true,
                                 }),
                             })
+                        }
+                    }
+                    let is_dragging = s.gamma_dragging
+                    let drag_mask = ui.InputMask.of(.Down).with(.Move).with(.Up).with(.Cancel)
+                    v.on_input_masked(drag_mask) { move ev =>
+                        let w = if ev.rect.w > 1.0 { ev.rect.w } else { track_w }
+                        let t = ev.x / w
+                        let ct = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+                        let next_g = 0.25 + ct.to_f64() * 3.75
+                        match ev.kind {
+                            .Down { button, .. } => {
+                                if button is .Left {
+                                    .Send(Msg.SetGammaDrag { active: true, gamma: next_g })
+                                } else {
+                                    .Pass
+                                }
+                            }
+                            .Move => {
+                                if is_dragging {
+                                    .Send(Msg.SetGammaDrag { active: true, gamma: next_g })
+                                } else {
+                                    .Pass
+                                }
+                            }
+                            .Up { .. } | .Cancel => {
+                                if is_dragging {
+                                    .Send(Msg.SetGammaDrag { active: false, gamma: next_g })
+                                } else {
+                                    .Pass
+                                }
+                            }
+                            _ => .Pass
                         }
                     }
                     v.button_styled("g_inc", "+", v.style(style_btn_outline(false)), Msg.SetGamma { gamma: if gamma + 0.05 > 4.0 { 4.0 } else { gamma + 0.05 } })
@@ -349,6 +415,7 @@ pub fn draw_binding_modal(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) 
         style: overlay_st,
     }) { mut v =>
         v.col("binding_modal", ui.Box { w: .Fixed { pt: 376.0 }, gap: 14.0, style: modal_st }) { mut v =>
+            v.on_key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseBinding)
             // Header with control mark chip
             v.row("bm_hdr", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
                 v.row("bm_hl", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
@@ -457,6 +524,13 @@ pub fn draw_binding_modal(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) 
                     v.field("bm_man_in", "Control+Shift+Z", ed.manual_text, ui.FieldSpec { style: field_st }) { move text =>
                         Msg.ManualBindingChange { text }
                     }
+                    v.on_input_masked(ui.InputMask.focus_change()) { move ev =>
+                        match ev.kind {
+                            .Focus => .Send(Msg.BindingManualFocus { focused: true })
+                            .Blur => .Send(Msg.BindingManualFocus { focused: false })
+                            _ => .Pass
+                        }
+                    }
                     v.button_styled("bm_man_set", "Set", v.style(style_btn_primary(true)), Msg.SubmitManualBinding)
                 }
                 if !ed.manual_error.is_empty() {
@@ -509,8 +583,9 @@ pub fn draw_binding_modal(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) 
                 }
             }
         }
-        if ed.listening {
-            v.on_input { move ev =>
+        if ed.listening && !ed.manual_focused {
+            let cap_mask = ui.InputMask.of(.Key).with(.Text)
+            v.on_input_masked(cap_mask) { move ev =>
                 match ev.kind {
                     .Key { key, repeat } => {
                         if repeat { return .Take }

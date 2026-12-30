@@ -7,6 +7,28 @@ description: Set up all prerequisites (OpenTabletDriver, udev/kernel drivers, .N
 
 Use this skill to install every prerequisite and configure **nib** (the native Blood GPU desktop app + universal OpenTabletDriver filter) for a user's drawing tablet.
 
+## 0. Clone & keep the repository on disk (for future updates)
+
+Always keep the **nib** git repository cloned permanently (do **not** clone into `/tmp` or delete the checkout after installing) so users can pick up new device profiles, plugin ecosystem features, and release fixes by pulling and rebuilding:
+
+```sh
+git clone https://github.com/vishnunathasuresh/nib.git "${XDG_DATA_HOME:-$HOME/.local/share}/nib/repo"
+cd "${XDG_DATA_HOME:-$HOME/.local/share}/nib/repo"
+```
+
+(If the user already has a clone, use that checkout instead.)
+
+To update later when a new release or device profile lands:
+
+```sh
+cd "${XDG_DATA_HOME:-$HOME/.local/share}/nib/repo"
+git pull --ff-only
+./scripts/build-app.sh
+./tablet-controls --validate-devices
+```
+
+(Rebuild and reinstall the `.NET` filter plugin too if `plugin/` changed.)
+
 ## 1. Detect the user's connected tablet
 
 Run the built-in detector first:
@@ -109,5 +131,6 @@ Run the built-in Blood setup helper to automatically scan for a free keyboard bi
 ```
 
 - **Minimal memory footprint:** `tablet-controls --daemon` holds **0 MB of GPU/Vulkan/Metal/D3D12 memory** while idle (~3 MB RSS, 0% CPU) and spawns/dismisses the floating overlay panel on demand when `tablet-controls toggle` is invoked.
+- **Keep the repo checkout:** Leave the cloned `nib` repo on disk (e.g. `~/.local/share/nib/repo`) so future `git pull && ./scripts/build-app.sh` updates pick up new releases, device manifests, and skills automatically.
 - **Offer OS plugins:** After `--setup` reports installed OTD packages/filters/tools, offer to enable `Hs610Controls` (universal per-app filter) and any OS-relevant OpenTabletDriver filters or integrations (e.g., Hyprland IPC focus tracking + `notify-send` OSD on Linux, Accessibility focus tracking on macOS, Windows Ink / VMulti on Windows).
 - **Icons & assets:** When installing or extending UI assets, keep the official **Coolicons (`ci:*`) rounded dualtone** icon set in `app/assets/icons/` (installed to `~/.local/share/tablet-controls/icons`) and official app logos in `app/assets/apps/` — do not substitute random or generated icons.

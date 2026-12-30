@@ -9,220 +9,698 @@ priv fn find_required_filter_state(snap: DriverPluginSnapshot, filter_id: str) -
     .None
 }
 
+priv fn count_outdated_plugins(cat: Option<PluginCatalog>) -> u64 {
+    match cat {
+        .None => 0u64
+        .Some(c) => {
+            let n: u64 = 0u64
+            for i in 0..c.plugins.len() {
+                if c.plugins[i].status is .Outdated && c.plugins[i].compatible {
+                    n += 1u64
+                }
+            }
+            n
+        }
+    }
+}
+
+priv fn plugin_status_label(st: PluginStatus) -> str {
+    match st {
+        .Installed => "Installed"
+        .Available => "Available"
+        .Outdated => "Update ready"
+        .Incompatible => "Incompatible"
+        .External => "External"
+    }
+}
+
+priv fn integration_state_label(st: IntegrationState) -> str {
+    match st {
+        .Native => "Native"
+        .Generic => "Generic"
+        .Unavailable => "Unavailable"
+    }
+}
+
+priv fn style_plugin_seg_track() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_muted()),
+        radius: 8.0,
+        pad: ui.Insets.all(3.0),
+    }
+}
+
+priv fn style_plugin_seg_btn(active: bool) -> ui.Style {
+    let clear = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)
+    ui.Style {
+        bg: .Some(if active { c_surface() } else { clear }),
+        hover_bg: .Some(if active { c_surface() } else { ui.Color.srgb(225u8, 220u8, 210u8, 0.72) }),
+        color: .Some(if active { c_fg() } else { c_muted_fg() }),
+        hover_color: .Some(c_fg()),
+        border: .Some(if active { c_border_strong() } else { clear }),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(12.0, 5.0),
+        font: if active { font_small_semi() } else { font_small() },
+        animate: true,
+    }
+}
+
+priv fn draw_plugin_subview_switch(s: AppState, updates: u64, mut v: ui.View<Msg>) {
+    let disc_label = if updates > 0u64 { "Discover ($updates)" } else { "Discover" }
+    let pipe_label = if s.plugin_changes.is_empty() { "Pipeline" } else { "Pipeline (${s.plugin_changes.len()})" }
+    v.row("pl_seg", ui.Box { w: .Hug, gap: 2.0, style: v.style(style_plugin_seg_track()) }) { mut v =>
+        v.button_styled("sv_inst", "Installed", v.style(style_plugin_seg_btn(s.plugin_subview is .Installed)), Msg.SelectPluginSubView { view: .Installed })
+        v.button_styled("sv_disc", disc_label, v.style(style_plugin_seg_btn(s.plugin_subview is .Discover)), Msg.SelectPluginSubView { view: .Discover })
+        v.button_styled("sv_pipe", pipe_label, v.style(style_plugin_seg_btn(s.plugin_subview is .Pipeline)), Msg.SelectPluginSubView { view: .Pipeline })
+    }
+}
+
+priv fn draw_plugin_error_banner(err: str, mut v: ui.View<Msg>) {
+    if err.is_empty() { return }
+    let err_st = v.style(ui.Style {
+        bg: .Some(c_destructive_bg()),
+        border: .Some(c_destructive_border()),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.xy(14.0, 11.0),
+        fade_enter: true,
+        fade_exit: true,
+        enter_dy: -3.0,
+    })
+    v.col("pl_err", ui.Box { gap: 3.0, style: err_st }) { mut v =>
+        v.text("et", "Action couldn't be completed", v.style(style_text(c_destructive(), font_small_semi())))
+        v.text("ed", err, v.style(style_text(c_destructive(), font_small())))
+    }
+}
+
+priv fn draw_installed_subview(s: AppState, device: DeviceSpec, snap: DriverPluginSnapshot, mut v: ui.View<Msg>) {
+    let h2_st = v.style(style_text(c_fg(), font_h2()))
+    let semi_st = v.style(style_text(c_fg(), font_small_semi()))
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+    let xs_st = v.style(style_text(c_muted_fg(), font_xs()))
+    let rule_st = v.style(ui.Style { bg: .Some(c_border()) })
+
+    let req_state = find_required_filter_state(snap, device.otd.filter_id)
+    let show_req_action = snap.tablet_profile_available && req_state is .Some(false)
+
+    v.col("inst_wrap", ui.Box { gap: 0.0 }) { mut v =>
+        v.rect("inst_top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+
+        // Quiet recovery row ONLY when the required tablet filter needs attention
+        if show_req_action {
+            v.row("pl_req", ui.Box {
+                align: .Center,
+                justify: .SpaceBetween,
+                gap: 20.0,
+                pad: ui.Insets.xy(0.0, 16.0),
+            }) { mut v =>
+                v.col("rq_t", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                    v.text("rq_h", "${device.otd.filter_name} is paused", h2_st)
+                    v.text("rq_s", "Enable it so button, ring, and pressure mappings apply to ${device.name}.", muted_st)
+                }
+                v.button_styled("rq_en", "Enable", v.style(style_btn_primary(true)), Msg.EnableRequiredFilter)
+            }
+            v.rect("inst_mid_req", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+        }
+
+        // Installed packages — clean, human-first rows (no raw namespaces or hashes)
+        if snap.packages.is_empty() {
+            v.row("inst_empty", ui.Box {
+                align: .Center,
+                justify: .SpaceBetween,
+                gap: 20.0,
+                pad: ui.Insets.xy(0.0, 26.0),
+            }) { mut v =>
+                v.col("ie_t", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    v.text("ie_h", "No plugins installed yet", h2_st)
+                    v.text("ie_s", "Browse the official OpenTabletDriver repository to add smoothing, pressure tools, or custom actions.", muted_st)
+                }
+                v.button_styled("ie_go", "Browse plugins", v.style(style_btn_primary(true)), Msg.SelectPluginSubView { view: .Discover })
+            }
+        } else {
+            for i in 0..snap.packages.len() {
+                if i > 0u64 {
+                    v.rect("ip_sep_$i", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                }
+                let pkg = snap.packages[i]
+                let is_core = eq_ignore_ascii_case(pkg, device.otd.plugin_package)
+                let friendly_desc = if is_core {
+                    "Powers your tablet's buttons, touch ring, and pressure curve."
+                } else {
+                    "OpenTabletDriver extension — open Configure to adjust settings or integrate."
+                }
+                let status_note = if is_core {
+                    match req_state {
+                        .Some(true) => "Active"
+                        .Some(false) => "Paused"
+                        .None => "Installed"
+                    }
+                } else {
+                    "Installed"
+                }
+
+                // Match against registry if loaded
+                let matched_reg: Option<RegistryPlugin> = .None
+                if s.plugin_catalog is .Some(cat) {
+                    for j in 0..cat.plugins.len() {
+                        if !cat.plugins[j].package_folder.is_empty() && eq_ignore_ascii_case(cat.plugins[j].package_folder, pkg) {
+                            matched_reg = .Some(cat.plugins[j].clone())
+                            break
+                        }
+                    }
+                }
+
+                v.row("ip_row_$i", ui.Box {
+                    align: .Center,
+                    justify: .SpaceBetween,
+                    gap: 20.0,
+                    pad: ui.Insets.xy(0.0, 16.0),
+                }) { mut v =>
+                    v.row("ip_l", ui.Box { w: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+                        draw_icon(mut v, "ip_ico_$i", if status_note == "Active" { s.icons.puzzle_primary } else { s.icons.package_muted }, 18.0)
+                        v.col("ip_info", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                            v.row("ip_top", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                                let title = match matched_reg {
+                                    .Some(rp) => rp.name
+                                    .None => if is_core { device.otd.filter_name } else { pkg }
+                                }
+                                v.text("ip_nm", title, semi_st)
+                                v.text("ip_st", status_note, xs_st)
+                            }
+                            let desc = match matched_reg {
+                                .Some(rp) => rp.description
+                                .None => friendly_desc
+                            }
+                            v.text("ip_desc", desc, muted_st)
+                        }
+                    }
+
+                    v.row("ip_r", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                        if is_core {
+                            if req_state is .Some(enabled) {
+                                draw_switch(mut v, "ip_sw_$i", enabled, Msg.TogglePlugin {
+                                    kind: .Filter,
+                                    id: device.otd.filter_id.clone(),
+                                    current_enabled: enabled,
+                                })
+                            }
+                        }
+                        if matched_reg is .Some(rp) {
+                            if rp.status is .Outdated && rp.compatible {
+                                v.button_styled("ip_upd_$i", "Update", v.style(style_btn_primary(true)), Msg.UpdateRegistryPlugin { id: rp.id.clone() })
+                            }
+                            v.button_styled("ip_cfg_$i", "Configure", v.style(style_btn_outline(false)), Msg.OpenRegistryPluginDetail { id: rp.id.clone() })
+                        } else if is_core {
+                            v.button_styled("ip_cfg_$i", "Details", v.style(style_btn_outline(false)), Msg.OpenPluginConfig {
+                                kind: .Filter,
+                                id: device.otd.filter_id.clone(),
+                                name: device.otd.filter_name.clone(),
+                            })
+                        } else {
+                            v.button_styled("ip_cfg_$i", "Configure", v.style(style_btn_outline(false)), Msg.OpenPluginConfig {
+                                kind: .Filter,
+                                id: pkg.clone(),
+                                name: pkg.clone(),
+                            })
+                        }
+                    }
+                }
+            }
+        }
+
+        v.rect("inst_bot", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+
+        // Quiet secondary action row at bottom
+        v.row("inst_foot", ui.Box {
+            align: .Center,
+            justify: .SpaceBetween,
+            pad: ui.Insets.xy(0.0, 14.0),
+        }) { mut v =>
+            let foot_note = if !s.plugin_notice.is_empty() {
+                s.plugin_notice.clone()
+            } else {
+                "Extensions run inside OpenTabletDriver — Nib keeps their setup simple."
+            }
+            v.text("if_note", foot_note, xs_st)
+            v.row("if_acts", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                v.button_styled("if_zip", "Install local ZIP…", v.style(style_btn_ghost(false)), Msg.OpenInstallZip)
+            }
+        }
+    }
+}
+
+priv fn draw_discover_subview(s: AppState, mut v: ui.View<Msg>) {
+    let h2_st = v.style(style_text(c_fg(), font_h2()))
+    let semi_st = v.style(style_text(c_fg(), font_small_semi()))
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+    let xs_st = v.style(style_text(c_muted_fg(), font_xs()))
+    let rule_st = v.style(ui.Style { bg: .Some(c_border()) })
+
+    let field_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        border: .Some(c_border_strong()),
+        hover_border: .Some(c_ring()),
+        border_w: 1.0,
+        radius: 7.0,
+        pad: ui.Insets.xy(11.0, 6.0),
+        color: .Some(c_fg()),
+        font: font_small(),
+    })
+
+    v.col("disc_wrap", ui.Box { gap: 16.0 }) { mut v =>
+        // Search + purpose filter row (calm, spacious)
+        v.row("disc_bar", ui.Box { align: .Center, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
+            v.col("disc_sbox", ui.Box { w: .Fixed { pt: 260.0 } }) { mut v =>
+                v.field("disc_search", "Search plugins…", s.plugin_search, ui.FieldSpec { style: field_st }) { move text =>
+                    Msg.PluginSearchChange { text }
+                }
+                track_text_input_focus(mut v)
+            }
+            v.row("disc_cats", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+                let cats: Vec<str> = ["All", "Smoothing", "Pressure", "Area & Mapping", "Bindings", "Tools"]
+                for i in 0..cats.len() {
+                    let cat = cats[i]
+                    let active = s.plugin_category == cat
+                    v.button_styled("dc_$i", cat, v.style(style_btn_ghost(active)), Msg.SelectPluginCategory { category: cat.clone() })
+                }
+            }
+        }
+
+        match s.plugin_catalog {
+            .None => {
+                v.col("disc_none", ui.Box { gap: 0.0 }) { mut v =>
+                    v.rect("dn_t", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                    v.row("dn_row", ui.Box { align: .Center, justify: .SpaceBetween, gap: 20.0, pad: ui.Insets.xy(0.0, 26.0) }) { mut v =>
+                        v.col("dn_txt", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                            v.text("dn_h", "Official OpenTabletDriver catalog", h2_st)
+                            v.text("dn_s", "Load verified community plugins with driver compatibility checks.", muted_st)
+                        }
+                        v.button_styled("dn_load", "Load catalog", v.style(style_btn_primary(true)), Msg.RefreshCatalog)
+                    }
+                    v.rect("dn_b", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                }
+            }
+            .Some(cat) => {
+                let items = filter_registry_plugins(cat.plugins, s.plugin_search, s.plugin_category, "All")
+                if !cat.last_error.is_empty() {
+                    v.text("cat_note", cat.last_error, xs_st)
+                }
+                v.col("disc_list", ui.Box { gap: 0.0 }) { mut v =>
+                    v.rect("dl_t", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                    if items.is_empty() {
+                        v.row("dl_empty", ui.Box { pad: ui.Insets.xy(0.0, 28.0) }) { mut v =>
+                            v.text("dle", "No plugins match your search or filter.", muted_st)
+                        }
+                    } else {
+                        for i in 0..items.len() {
+                            if i > 0u64 {
+                                v.rect("dl_sep_$i", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                            }
+                            let p = items[i]
+                            v.row("dl_row_$i", ui.Box {
+                                align: .Center,
+                                justify: .SpaceBetween,
+                                gap: 20.0,
+                                pad: ui.Insets.xy(0.0, 16.0),
+                            }) { mut v =>
+                                v.col("dlp_info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                    v.row("dlp_hdr", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                                        v.text("dlp_nm", p.name, semi_st)
+                                        v.text("dlp_meta", "by ${p.owner} · ${p.version}", xs_st)
+                                    }
+                                    v.text("dlp_desc", p.description, muted_st)
+                                }
+                                v.row("dlp_acts", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                                    v.button_styled("dlp_open_$i", "Details", v.style(style_btn_ghost(false)), Msg.OpenRegistryPluginDetail { id: p.id.clone() })
+                                    if !p.compatible {
+                                        v.text("dlp_inc", "Incompatible", xs_st)
+                                    } else {
+                                        match p.status {
+                                            .Outdated => v.button_styled("dlp_upd_$i", "Update", v.style(style_btn_primary(true)), Msg.UpdateRegistryPlugin { id: p.id.clone() })
+                                            .Installed | .External => v.text("dlp_ok", "Installed", xs_st)
+                                            _ => v.button_styled("dlp_inst_$i", "Install", v.style(style_btn_outline(false)), Msg.InstallRegistryPlugin { id: p.id.clone() })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    v.rect("dl_b", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_pipeline_subview(s: AppState, device: DeviceSpec, snap: DriverPluginSnapshot, mut v: ui.View<Msg>) {
+    let h2_st = v.style(style_text(c_fg(), font_h2()))
+    let semi_st = v.style(style_text(c_fg(), font_small_semi()))
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+    let mono_st = v.style(style_text(c_muted_fg(), font_mono_xs()))
+    let rule_st = v.style(ui.Style { bg: .Some(c_border()) })
+
+    v.col("pipe_wrap", ui.Box { gap: 16.0 }) { mut v =>
+        v.text("pipe_note", "Advanced view — toggle individual OpenTabletDriver filters and tools active on ${device.otd.tablet_name}.", muted_st)
+
+        v.col("pipe_list", ui.Box { gap: 0.0 }) { mut v =>
+            v.rect("pp_top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+            if !snap.tablet_profile_available {
+                v.row("pp_noprof", ui.Box { pad: ui.Insets.xy(0.0, 18.0) }) { mut v =>
+                    v.text("no_prof", "OpenTabletDriver has no active profile for ${device.otd.tablet_name}.", muted_st)
+                }
+            } else {
+                v.col("pp_flt", ui.Box { gap: 0.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+                    v.text("pp_fh", "Tablet filters", h2_st)
+                    for i in 0..snap.filters.len() {
+                        let f = snap.filters[i]
+                        let checked = pending_plugin_enabled(s, .Filter, f.id, f.enabled)
+                        v.row("pf_row_$i", ui.Box {
+                            align: .Center,
+                            justify: .SpaceBetween,
+                            gap: 16.0,
+                            pad: ui.Insets.xy(0.0, 10.0),
+                        }) { mut v =>
+                            v.col("pfi", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                v.text("pfn", f.name, semi_st)
+                                v.text("pfid", f.id, mono_st)
+                            }
+                            v.row("pfr", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                                v.button_styled("pf_cfg_$i", "Configure", v.style(style_btn_ghost(false)), Msg.OpenPluginConfig {
+                                    kind: .Filter,
+                                    id: f.id.clone(),
+                                    name: f.name.clone(),
+                                })
+                                draw_switch(mut v, "pfsw_$i", checked, Msg.TogglePlugin {
+                                    kind: .Filter,
+                                    id: f.id.clone(),
+                                    current_enabled: f.enabled,
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !snap.tools.is_empty() {
+                v.rect("pp_mid", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                v.col("pp_tools", ui.Box { gap: 0.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+                    v.text("pp_th", "Driver tools", h2_st)
+                    for i in 0..snap.tools.len() {
+                        let t = snap.tools[i]
+                        let checked = pending_plugin_enabled(s, .Tool, t.id, t.enabled)
+                        v.row("pt_row_$i", ui.Box {
+                            align: .Center,
+                            justify: .SpaceBetween,
+                            gap: 16.0,
+                            pad: ui.Insets.xy(0.0, 10.0),
+                        }) { mut v =>
+                            v.col("pti", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                v.text("ptn", t.name, semi_st)
+                                v.text("ptid", t.id, mono_st)
+                            }
+                            v.row("ptr", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                                v.button_styled("pt_cfg_$i", "Configure", v.style(style_btn_ghost(false)), Msg.OpenPluginConfig {
+                                    kind: .Tool,
+                                    id: t.id.clone(),
+                                    name: t.name.clone(),
+                                })
+                                draw_switch(mut v, "ptsw_$i", checked, Msg.TogglePlugin {
+                                    kind: .Tool,
+                                    id: t.id.clone(),
+                                    current_enabled: t.enabled,
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            v.rect("pp_bot", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+        }
+
+        let dirty = !s.plugin_changes.is_empty()
+        if dirty || !s.plugin_notice.is_empty() {
+            v.row("pipe_foot", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                let txt = if dirty { "Pending pipeline changes — Apply saves them to OpenTabletDriver." } else { s.plugin_notice.clone() }
+                v.text("pf_hint", txt, muted_st)
+                if dirty {
+                    v.row("pf_btns", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                        v.button_styled("pf_disc", "Discard", v.style(style_btn_ghost(false)), Msg.DiscardPluginChanges)
+                        v.button_styled("pf_apply", "Apply changes", v.style(style_btn_primary(true)), Msg.ApplyPluginChanges)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_plugin_detail_view(s: AppState, mut v: ui.View<Msg>) {
+    let h1_st = v.style(style_text(c_fg(), font_h1()))
+    let h2_st = v.style(style_text(c_fg(), font_h2()))
+    let semi_st = v.style(style_text(c_fg(), font_small_semi()))
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+    let xs_st = v.style(style_text(c_muted_fg(), font_xs()))
+    let mono_st = v.style(style_text(c_muted_fg(), font_mono_xs()))
+    let rule_st = v.style(ui.Style { bg: .Some(c_border()) })
+
+    let field_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        border: .Some(c_border_strong()),
+        hover_border: .Some(c_ring()),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(10.0, 5.0),
+        color: .Some(c_fg()),
+        font: font_small(),
+    })
+
+    let title = match s.plugin_active_registry {
+        .Some(rp) => rp.name
+        .None => match s.plugin_active_config {
+            .Some(cfg) => cfg.name
+            .None => "Plugin"
+        }
+    }
+    let desc = match s.plugin_active_registry {
+        .Some(rp) => rp.description
+        .None => "Configure this OpenTabletDriver extension."
+    }
+    let plugin_id = match s.plugin_active_registry {
+        .Some(rp) => rp.id
+        .None => match s.plugin_active_config {
+            .Some(cfg) => cfg.id
+            .None => ""
+        }
+    }
+    let installed_ver = match s.plugin_active_registry {
+        .Some(rp) => if rp.installed_version.is_empty() { rp.version } else { rp.installed_version }
+        .None => ""
+    }
+    let compatible = match s.plugin_active_registry {
+        .Some(rp) => rp.compatible
+        .None => true
+    }
+    let has_params = match s.plugin_active_config {
+        .Some(cfg) => !cfg.params.is_empty()
+        .None => false
+    }
+    let (int_state, _int_surface) = resolve_integration_state(plugin_id, installed_ver, compatible, has_params)
+
+    v.col("pl_detail", ui.Box { max_w: 780.0, gap: 20.0 }) { mut v =>
+        // Calm back link
+        v.row("pd_back", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: v.style(style_btn_ghost(false)) }) { mut v =>
+            v.on_click(Msg.ClosePluginConfig)
+            draw_icon(mut v, "bk_ico", s.icons.undo_muted, 13.0)
+            v.text("bk_l", "Back to plugins", v.style(style_text(c_muted_fg(), font_small_semi())))
+        }
+
+        // Title + concise actions
+        v.row("pd_hdr", ui.Box { align: .Start, justify: .SpaceBetween, gap: 20.0 }) { mut v =>
+            v.col("pd_t", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.text("pd_h1", title, h1_st)
+                v.text("pd_d", desc, muted_st)
+                if s.plugin_active_registry is .Some(rp) {
+                    v.text("pd_m", "by ${rp.owner} · ${rp.version} · ${rp.license_id} · ${plugin_status_label(rp.status)}", xs_st)
+                }
+            }
+            if s.plugin_active_registry is .Some(rp) {
+                v.row("pd_acts", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    if !rp.compatible {
+                        v.text("pd_inc", rp.incompatible_reason, xs_st)
+                    } else {
+                        match rp.status {
+                            .Available => v.button_styled("pd_inst", "Install", v.style(style_btn_primary(true)), Msg.InstallRegistryPlugin { id: rp.id.clone() })
+                            .Outdated => v.button_styled("pd_upd", "Update", v.style(style_btn_primary(true)), Msg.UpdateRegistryPlugin { id: rp.id.clone() })
+                            .Installed | .External => v.button_styled("pd_re", "Reinstall", v.style(style_btn_outline(false)), Msg.ReinstallRegistryPlugin { id: rp.id.clone() })
+                            _ => ()
+                        }
+                    }
+                }
+            }
+        }
+
+        draw_plugin_error_banner(s.plugin_error, mut v)
+
+        // Configuration section
+        if s.plugin_active_config is .Some(cfg) {
+            v.col("pd_cfg", ui.Box { gap: 0.0 }) { mut v =>
+                v.rect("pc_t", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                v.row("pc_hdr", ui.Box { align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(0.0, 14.0) }) { mut v =>
+                    v.text("pc_h", "Settings", h2_st)
+                    v.row("pc_acts", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                        v.button_styled("pc_rst", "Reset defaults", v.style(style_btn_ghost(false)), Msg.ResetPluginConfig)
+                        if !cfg.params.is_empty() {
+                            v.button_styled("pc_save", "Save settings", v.style(style_btn_primary(true)), Msg.SavePluginConfig)
+                        }
+                    }
+                }
+                if cfg.params.is_empty() {
+                    v.row("pc_empty", ui.Box { pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+                        v.text("pce", "This extension exposes no adjustable settings in OpenTabletDriver.", muted_st)
+                    }
+                } else {
+                    for i in 0..cfg.params.len() {
+                        let p = cfg.params[i]
+                        v.rect("pcp_sep_$i", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                        v.row("pcp_$i", ui.Box {
+                            align: .Center,
+                            justify: .SpaceBetween,
+                            gap: 20.0,
+                            pad: ui.Insets.xy(0.0, 12.0),
+                        }) { mut v =>
+                            v.col("pcpl", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                v.text("pl_l", p.label, semi_st)
+                                if !p.description.is_empty() {
+                                    v.text("pl_d", p.description, xs_st)
+                                }
+                            }
+                            match p.kind {
+                                .Bool => {
+                                    let on = eq_ignore_ascii_case(p.value, "true")
+                                    draw_switch(mut v, "ps_$i", on, Msg.UpdatePluginParam {
+                                        property: p.property.clone(),
+                                        value: if on { "false" } else { "true" },
+                                    })
+                                }
+                                .Unsupported => {
+                                    v.text("pu_$i", "Not editable here", xs_st)
+                                }
+                                _ => {
+                                    v.col("pf_w_$i", ui.Box { w: .Fixed { pt: 180.0 } }) { mut v =>
+                                        v.field("pf_$i", p.default_value, p.value, ui.FieldSpec { style: field_st }) { move text =>
+                                            Msg.UpdatePluginParam { property: p.property.clone(), value: text }
+                                        }
+                                        track_text_input_focus(mut v)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                v.rect("pc_b", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+            }
+        }
+
+        // Calm, purposeful Integrate with Agent strip
+        let agent_st = v.style(ui.Style {
+            bg: .Some(c_muted()),
+            radius: 10.0,
+            pad: ui.Insets.xy(18.0, 16.0),
+        })
+        v.row("pd_agent", ui.Box { align: .Center, justify: .SpaceBetween, gap: 20.0, style: agent_st }) { mut v =>
+            v.col("pa_t", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.text("pa_h", "Integrate with Agent", semi_st)
+                let msg = if !s.plugin_copy_notice.is_empty() {
+                    s.plugin_copy_notice.clone()
+                } else {
+                    "Copy a complete prompt for your coding agent to build a bespoke Nib interface for this plugin."
+                }
+                v.text("pa_s", msg, muted_st)
+            }
+            v.button_styled("pa_btn", "Copy prompt", v.style(style_btn_outline(false)), Msg.CopyAgentPrompt)
+        }
+
+        // Collapsible technical details (tucked away cleanly)
+        v.col("pd_tech", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("pt_tog", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: v.style(style_btn_ghost(false)) }) { mut v =>
+                v.on_click(Msg.TogglePluginDetails)
+                draw_icon(mut v, "pt_chev", s.icons.chevron_down, 13.0)
+                v.text("pt_l", "Technical details", xs_st)
+            }
+            if s.plugin_details_open {
+                v.col("pt_body", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+                    v.text("pt_is", "Integration state: ${integration_state_label(int_state)}", mono_st)
+                    v.text("pt_id", "Identifier: $plugin_id", mono_st)
+                    if s.plugin_active_registry is .Some(rp) {
+                        if !rp.repository_url.is_empty() { v.text("pt_repo", "Repository: ${rp.repository_url}", mono_st) }
+                        if !rp.wiki_url.is_empty() { v.text("pt_wiki", "Docs: ${rp.wiki_url}", mono_st) }
+                        if !rp.sha256.is_empty() { v.text("pt_sha", "SHA-256: ${rp.sha256}", mono_st) }
+                        if !rp.supported_driver_version.is_empty() { v.text("pt_drv", "Requires OTD: ${rp.supported_driver_version}", mono_st) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn draw_plugins_view(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
+    if s.plugin_active_config is .Some(_) || s.plugin_active_registry is .Some(_) {
+        draw_plugin_detail_view(s, mut v)
+        return
+    }
+
     let h1_st = v.style(style_text(c_fg(), font_h1()))
     let h2_st = v.style(style_text(c_fg(), font_h2()))
     let muted_st = v.style(style_text(c_muted_fg(), font_small()))
-    let semi_st = v.style(style_text(c_fg(), font_small_semi()))
-    let mono_st = v.style(style_text(c_muted_fg(), font_mono_xs()))
-    let sec_st = v.style(ui.Style {
-        bg: .Some(c_bg()),
-        pad: ui.Insets.xy(0.0, 14.0),
-    })
     let rule_st = v.style(ui.Style { bg: .Some(c_border()) })
+    let updates = count_outdated_plugins(s.plugin_catalog)
 
-    v.col("plugins_page", ui.Box { max_w: 860.0, gap: 16.0 }) { mut v =>
-        // Page header
-        v.row("pl_hdr", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+    v.col("plugins_page", ui.Box { max_w: 840.0, gap: 22.0 }) { mut v =>
+        // Clean header — heading speaks for itself, no eyebrow kicker
+        v.row("pl_hdr", ui.Box { align: .Center, justify: .SpaceBetween, gap: 20.0 }) { mut v =>
             v.col("pl_titles", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
                 v.text("pl_h1", "Plugins", h1_st)
-                v.text("pl_sub", "Manage OpenTabletDriver plugin packages, per-tablet pipeline filters, and driver-wide tools.", muted_st)
+                v.text("pl_sub", "Add smoothing, pressure tools, and custom extensions through OpenTabletDriver.", muted_st)
             }
-            v.button_styled("pl_ref", "Refresh", v.style(style_btn_outline(false)), Msg.RefreshPlugins)
-        }
-
-        if !s.plugin_error.is_empty() {
-            let err_st = v.style(ui.Style {
-                bg: .Some(c_destructive_bg()),
-                border: .Some(c_destructive_border()),
-                border_w: 1.0,
-                radius: 8.0,
-                pad: ui.Insets.xy(12.0, 10.0),
-                fade_enter: true,
-                fade_exit: true,
-                enter_dy: -3.0,
-            })
-            v.col("pl_err", ui.Box { gap: 3.0, style: err_st }) { mut v =>
-                v.text("et", "OpenTabletDriver plugin action failed", v.style(style_text(c_destructive(), font_small_semi())))
-                v.text("ed", s.plugin_error, v.style(style_text(c_destructive(), font_small())))
-                v.text("eh", "Verify opentabletdriver is running, then click Refresh to try again.", v.style(style_text(c_destructive(), font_xs())))
+            v.row("pl_hdr_acts", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                if updates > 0u64 {
+                    v.button_styled("pl_upd_all", "Update all ($updates)", v.style(style_btn_primary(true)), Msg.UpdateAllPlugins)
+                }
+                if s.plugin_subview is .Discover {
+                    v.button_styled("pl_sync", "Sync catalog", v.style(style_btn_outline(false)), Msg.RefreshCatalog)
+                } else {
+                    v.button_styled("pl_ref", "Refresh", v.style(style_btn_outline(false)), Msg.RefreshPlugins)
+                }
             }
         }
 
-        match s.plugins {
-            .None => {
-                v.col("pl_empty_wrap", ui.Box { gap: 0.0 }) { mut v =>
-                    v.rect("ec_top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
-                    v.row("pl_empty_card", ui.Box { align: .Center, justify: .SpaceBetween, gap: 16.0, style: sec_st }) { mut v =>
-                        v.col("pl_ec_t", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-                            v.text("pl_wt", "Driver unavailable or not queried", h2_st)
-                            v.text("pl_wait", "Query OpenTabletDriver to inspect installed packages, filters, and tools.", muted_st)
+        draw_plugin_subview_switch(s, updates, mut v)
+        draw_plugin_error_banner(s.plugin_error, mut v)
+
+        match s.plugin_subview {
+            .Discover => draw_discover_subview(s, mut v)
+            .Installed => {
+                match s.plugins {
+                    .None => {
+                        v.col("pl_empty_wrap", ui.Box { gap: 0.0 }) { mut v =>
+                            v.rect("ec_top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                            v.row("pl_empty_row", ui.Box { align: .Center, justify: .SpaceBetween, gap: 20.0, pad: ui.Insets.xy(0.0, 26.0) }) { mut v =>
+                                v.col("pl_ec_t", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                    v.text("pl_wt", "OpenTabletDriver isn't connected yet", h2_st)
+                                    v.text("pl_wait", "Make sure otd-daemon is running, then refresh to see installed extensions.", muted_st)
+                                }
+                                v.button_styled("pl_load", "Refresh", v.style(style_btn_primary(true)), Msg.RefreshPlugins)
+                            }
+                            v.rect("ec_bot", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
                         }
-                        v.button_styled("pl_load", "Load plugins", v.style(style_btn_primary(true)), Msg.RefreshPlugins)
                     }
-                    v.rect("ec_bot", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                    .Some(snap) => draw_installed_subview(s, device, snap, mut v)
                 }
             }
-            .Some(snap) => {
-                let req_state = find_required_filter_state(snap, device.otd.filter_id)
-                let req_status_txt = if !snap.tablet_profile_available {
-                    "No tablet profile for ${device.otd.tablet_name}"
-                } else {
-                    match req_state {
-                        .Some(true) => "${device.otd.filter_name} is enabled in the pipeline."
-                        .Some(false) => "${device.otd.filter_name} is installed but disabled."
-                        .None => "${device.otd.filter_name} is not installed."
-                    }
-                }
-
-                v.col("pl_sections", ui.Box { gap: 0.0 }) { mut v =>
-                    v.rect("sec_top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
-
-                    // Required Controls filter status & 1-click recovery
-                    v.row("pl_req", ui.Box { align: .Center, justify: .SpaceBetween, gap: 16.0, style: sec_st }) { mut v =>
-                        v.col("rq_t", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
-                            v.text("rq_h", "${device.otd.filter_name} status", h2_st)
-                            v.text("rq_s", req_status_txt, muted_st)
-                        }
-                        if snap.tablet_profile_available {
-                            if req_state is .Some(false) {
-                                v.button_styled("rq_en", "Enable ${device.otd.filter_name}", v.style(style_btn_primary(true)), Msg.EnableRequiredFilter)
-                            }
-                        }
-                    }
-
-                    v.rect("sec_mid0", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
-
-                    // Installed packages (clean rows with Coolicons package icon + Remove action)
-                    v.col("pl_pkgs", ui.Box { gap: 10.0, style: sec_st }) { mut v =>
-                        v.row("pkg_hdr", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
-                            v.col("pkg_t", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
-                                v.text("t", "Installed packages", h2_st)
-                                v.text("h", "Plugin folders loaded by OpenTabletDriver. Install ZIP archives only from publishers you trust.", muted_st)
-                            }
-                            v.row("pkg_zip", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: v.style(style_btn_outline(false)) }) { mut v =>
-                                v.on_click(Msg.OpenInstallZip)
-                                draw_icon(mut v, "up_ico", s.icons.package_upload_muted, 14.0)
-                                v.text("up_l", "Install ZIP…", v.style(style_text(c_fg(), font_small_semi())))
-                            }
-                        }
-                        if snap.packages.is_empty() {
-                            v.text("no_pkg", "No plugin packages installed.", muted_st)
-                        } else {
-                            v.col("pkg_rows", ui.Box { gap: 4.0 }) { mut v =>
-                                for i in 0..snap.packages.len() {
-                                    let pkg = snap.packages[i]
-                                    v.row("pk_row_$i", ui.Box { align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(0.0, 5.0) }) { mut v =>
-                                        v.row("pk_l", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                                            draw_icon(mut v, "pk_ico_$i", s.icons.package_muted, 15.0)
-                                            v.text("pk_$i", pkg, semi_st)
-                                        }
-                                        v.row("pk_rm_$i", ui.Box { w: .Hug, align: .Center, gap: 5.0, style: v.style(style_btn_ghost(false)) }) { mut v =>
-                                            v.on_click(Msg.UninstallPlugin { package_name: pkg.clone() })
-                                            draw_icon(mut v, "tr_ico_$i", s.icons.trash_muted, 13.0)
-                                            v.text("rm_l", "Remove", v.style(style_text(c_muted_fg(), font_xs())))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    v.rect("sec_mid1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
-
-                    // Tablet filter pipeline (includes interpolators in OTD 0.6.8)
-                    v.col("pl_filters", ui.Box { gap: 10.0, style: sec_st }) { mut v =>
-                        v.col("f_hdr", ui.Box { gap: 2.0 }) { mut v =>
-                            v.text("ft", "${device.otd.tablet_name} filter pipeline", h2_st)
-                            v.text("fh", "Filters and interpolators active on this tablet's input reports.", muted_st)
-                        }
-                        if !snap.tablet_profile_available {
-                            v.text("no_prof", "OpenTabletDriver has no profile for ${device.otd.tablet_name}. Confirm the tablet is detected, then click Refresh.", muted_st)
-                        } else if snap.filters.is_empty() {
-                            v.text("no_flt", "No filter types reported by OpenTabletDriver.", muted_st)
-                        } else {
-                            v.col("f_rows", ui.Box { gap: 0.0 }) { mut v =>
-                                for i in 0..snap.filters.len() {
-                                    if i > 0u64 {
-                                        v.rect("fsep_$i", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
-                                    }
-                                    let f = snap.filters[i]
-                                    let checked = pending_plugin_enabled(s, .Filter, f.id, f.enabled)
-                                    v.row("frow_$i", ui.Box {
-                                        align: .Center,
-                                        justify: .SpaceBetween,
-                                        pad: ui.Insets.xy(0.0, 9.0),
-                                    }) { mut v =>
-                                        v.col("fi", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
-                                            v.text("fn", f.name, semi_st)
-                                            v.text("fid", f.id, mono_st)
-                                        }
-                                        draw_switch(mut v, "fsw_$i", checked, Msg.TogglePlugin {
-                                            kind: .Filter,
-                                            id: f.id.clone(),
-                                            current_enabled: f.enabled,
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    v.rect("sec_mid2", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
-
-                    // Driver-wide tools
-                    v.col("pl_tools", ui.Box { gap: 10.0, style: sec_st }) { mut v =>
-                        v.text("tt", "Driver-wide tools", h2_st)
-                        if snap.tools.is_empty() {
-                            v.text("no_tl", "No driver-wide tools reported by OpenTabletDriver.", muted_st)
-                        } else {
-                            v.col("t_rows", ui.Box { gap: 0.0 }) { mut v =>
-                                for i in 0..snap.tools.len() {
-                                    if i > 0u64 {
-                                        v.rect("tsep_$i", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
-                                    }
-                                    let t = snap.tools[i]
-                                    let checked = pending_plugin_enabled(s, .Tool, t.id, t.enabled)
-                                    v.row("trow_$i", ui.Box {
-                                        align: .Center,
-                                        justify: .SpaceBetween,
-                                        pad: ui.Insets.xy(0.0, 9.0),
-                                    }) { mut v =>
-                                        v.col("ti", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
-                                            v.text("tn", t.name, semi_st)
-                                            v.text("tid", t.id, mono_st)
-                                        }
-                                        draw_switch(mut v, "tsw_$i", checked, Msg.TogglePlugin {
-                                            kind: .Tool,
-                                            id: t.id.clone(),
-                                            current_enabled: t.enabled,
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    v.rect("sec_bot", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
-                }
-
-                // Footer actions (routine success notice sits quietly here)
-                let dirty = !s.plugin_changes.is_empty()
-                let footer_txt = if dirty {
-                    "Unapplied plugin changes — Apply verifies readback and saves OTD defaults."
-                } else if !s.plugin_notice.is_empty() {
-                    s.plugin_notice.clone()
-                } else {
-                    "No pending changes."
-                }
-                v.row("pl_footer", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("pf_hint", footer_txt, muted_st)
-                    v.row("pf_btns", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                        if dirty {
-                            v.button_styled("pf_disc", "Discard plugin edits", v.style(style_btn_ghost(false)), Msg.DiscardPluginChanges)
-                        }
-                        v.button_styled("pf_apply", "Apply to OpenTabletDriver", v.style(style_btn_primary(dirty)), Msg.ApplyPluginChanges)
-                    }
+            .Pipeline => {
+                match s.plugins {
+                    .None => v.text("pp_none", "Load OpenTabletDriver first to inspect the low-level pipeline.", muted_st)
+                    .Some(snap) => draw_pipeline_subview(s, device, snap, mut v)
                 }
             }
         }
@@ -237,8 +715,8 @@ pub fn draw_install_zip_modal(s: AppState, mut v: ui.View<Msg>) {
         v.col("zip_modal", ui.Box { w: .Fixed { pt: 420.0 }, gap: 14.0, style: modal_st }) { mut v =>
             v.on_key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseInstallZip)
             v.col("z_hdr", ui.Box { gap: 4.0 }) { mut v =>
-                v.text("zt", "Install OpenTabletDriver plugin", v.style(style_text(c_fg(), font_h2())))
-                v.text("zd", "Enter the full path to a local .zip plugin archive.", v.style(style_text(c_muted_fg(), font_small())))
+                v.text("zt", "Install local plugin ZIP", v.style(style_text(c_fg(), font_h2())))
+                v.text("zd", "Enter the full path to a trusted .zip OpenTabletDriver plugin archive.", v.style(style_text(c_muted_fg(), font_small())))
             }
             let field_st = v.style(ui.Style {
                 bg: .Some(c_surface()),
@@ -250,8 +728,11 @@ pub fn draw_install_zip_modal(s: AppState, mut v: ui.View<Msg>) {
                 color: .Some(c_fg()),
                 font: font_small(),
             })
-            v.field("z_in", "/path/to/Plugin.zip", s.install_zip.path_text, ui.FieldSpec { style: field_st }) { move text =>
-                Msg.InstallZipFieldChange { text }
+            v.col("z_input_wrap", ui.Box { w: .Fill }) { mut v =>
+                v.field("z_in", "/path/to/Plugin.zip", s.install_zip.path_text, ui.FieldSpec { style: field_st }) { move text =>
+                    Msg.InstallZipFieldChange { text }
+                }
+                track_text_input_focus(mut v)
             }
             if !s.install_zip.error.is_empty() {
                 v.text("z_err", s.install_zip.error, v.style(style_text(c_destructive(), font_xs())))

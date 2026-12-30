@@ -1,0 +1,105 @@
+namespace tablet_controls
+
+test "plugin version and driver compatibility comparisons" {
+    assert compare_versions("0.6.8", "0.6.8.0") == 0i64
+    assert compare_versions("0.6.8.1", "0.6.8") == 1i64
+    assert compare_versions("0.6.0.0", "0.6.8") == -1i64
+    assert is_driver_compatible("0.6.8", "0.6.8", "0.6.9").0
+    assert !is_driver_compatible("0.6.7", "0.6.8", "0.6.9").0
+    assert !is_driver_compatible("0.7.0", "0.6.8", "0.6.9").0
+}
+
+test "registry metadata and filters parse and match" {
+    let json = """
+{"Name":"Radial Follow","Owner":"OpenTabletDriver","Description":"Radial smoothing filter","PluginVersion":"0.3.0.0","SupportedDriverVersion":"0.6.8.0","MaxSupportedDriverVersion":"0.6.8.99","RepositoryUrl":"https://github.com/OpenTabletDriver/RadialFollow","DownloadUrl":"https://example.org/radial.zip","WikiUrl":"https://example.org/wiki","SHA256":"abc","LicenseIdentifier":"MIT"}
+"""
+    let p = match parse_registry_plugin_json(json, "OpenTabletDriver/RadialFollow") {
+        .Ok(value) => value
+        _ => RegistryPlugin { id: "", name: "", owner: "", description: "", version: "", installed_version: "", supported_driver_version: "", max_supported_driver_version: "", repository_url: "", download_url: "", wiki_url: "", sha256: "", license_id: "", category: "", status: .Available, compatible: false, incompatible_reason: "", release_notes_url: "", package_folder: "" }
+    }
+    assert p.name == "Radial Follow"
+    assert p.category == "Smoothing"
+    let found = filter_registry_plugins([p], "radial", "Smoothing", "Available")
+    assert found.len() == 1u64
+}
+
+test "catalog reconciliation distinguishes install states" {
+    let base = RegistryPlugin { id: "x/p", name: "P", owner: "x", description: "", version: "2.0", installed_version: "", supported_driver_version: "0.6", max_supported_driver_version: "0.7", repository_url: "", download_url: "", wiki_url: "", sha256: "", license_id: "", category: "Filters", status: .Available, compatible: true, incompatible_reason: "", release_notes_url: "", package_folder: "" }
+    let installed = reconcile_catalog_with_installed(mut [base.clone()], ["P"], [InstalledMeta { package_folder: "P", registry_id: "x/p", version: "1.0", repository_url: "", sha256: "" }], "0.6.8")
+    assert installed[0].status is .Outdated
+    let incompatible = reconcile_catalog_with_installed(mut [base.clone()], [], [], "0.8")
+    assert incompatible[0].status is .Incompatible
+}
+
+test "config types and validation" {
+    assert humanize_property_name("OuterSmoothing") == "Outer Smoothing"
+    assert humanize_property_name("RéglageÉté") == "RéglageÉté"
+    assert infer_param_kind("Enabled", "true") is .Bool
+    assert infer_param_kind("Strength", "0.5") is .Float
+    assert validate_plugin_param(PluginParam { property: "x", label: "X", kind: .Int, value: "0", default_value: "0", min_val: 0.0, max_val: 20.0, step: 1.0, description: "" }, "bad") is .Some(_)
+    let schema = parse_plugin_settings_json("""
+{"Settings":[{"Property":"OuterSmoothing","Value":true,"Description":"Enable smoothing"}]}
+""", "Tablet", .Filter, "Example.Filter")
+    assert schema.params.len() == 1u64
+    assert schema.params[0].kind is .Bool
+}
+
+test "real OTD profile filters and tools settings parse" {
+    let raw = """
+{"Profiles":[{"Tablet":"Other","Filters":[{"Path":"Filter.X","Enable":false,"Settings":[{"Property":"Wrong","Value":3}]}]},{"Tablet":"Huion H610","Filters":[{"Path":"Filter.X","Enable":false,"Settings":[{"Property":"Amount","Value":0.75},{"Property":"Label","Value":"fast"}]}]}],"Tools":[{"Path":"Tool.Y","Enable":false,"Settings":[{"Property":"Hotkey","Value":"F8"}]}]}
+"""
+    let filter = parse_plugin_settings_json(raw, "Huion H610", .Filter, "Filter.X")
+    assert filter.params.len() == 2u64
+    assert filter.params[0].property == "Amount"
+    let tool = parse_plugin_settings_json(raw, "ignored", .Tool, "Tool.Y")
+    assert tool.params.len() == 1u64
+    assert tool.params[0].property == "Hotkey"
+}
+
+test "settings JSON splicing preserves other exported values and round trips" {
+    let raw = """
+{"Other":{"label":"Périphérique","keep":true},"Profiles":[{"Tablet":"Other","Filters":[{"Path":"Filter.X","Enable":true,"Settings":[{"Property":"Keep","Value":1}]}]},{"Tablet":"Huion H610","Filters":[{"Path":"Filter.X","Enable":true,"Settings":[{"Property":"Amount","Value":0.1}],"Extra":"preserved"}]}],"Tools":[]}
+"""
+    let schema = PluginConfigSchema { kind: .Filter, id: "Filter.X", name: "Filter X", enabled: true, params: [PluginParam { property: "Amount", label: "Amount", kind: .Float, value: "0.75", default_value: "0.1", min_val: 0.0, max_val: 1.0, step: 0.1, description: "" }, PluginParam { property: "Name", label: "Name", kind: .Text, value: "A\"B", default_value: "", min_val: 0.0, max_val: 0.0, step: 0.0, description: "" }], has_unsupported: false, error: "" }
+    let patched = match splice_plugin_settings_json(raw, "Huion H610", schema) {
+        .Ok(value) => value
+        .Err(_) => ""
+    }
+    assert patched.contains("\"Other\":{\"label\":\"Périphérique\",\"keep\":true}")
+    assert patched.contains("\"Extra\":\"preserved\"")
+    assert patched.contains("\"Property\":\"Keep\",\"Value\":1")
+    let parsed = parse_plugin_settings_json(patched, "Huion H610", .Filter, "Filter.X")
+    assert parsed.params.len() == 2u64
+    assert parsed.params[0].value == "0.75"
+    assert parsed.params[1].value == "A\"B"
+}
+
+test "plugin catalog and installed metadata JSON round trips" {
+    let plugin = RegistryPlugin { id: "owner/plugin", name: "A plugin", owner: "owner", description: "quoted \"detail\"", version: "1.2.3", installed_version: "1.1", supported_driver_version: "0.6.8", max_supported_driver_version: "0.6.9", repository_url: "https://example.org/repo", download_url: "https://example.org/plugin.zip", wiki_url: "https://example.org/wiki", sha256: "abc", license_id: "MIT", category: "Filters", status: .Outdated, compatible: true, incompatible_reason: "", release_notes_url: "https://example.org/release", package_folder: "PluginFolder" }
+    let catalog = PluginCatalog { otd_version: "0.6.8", plugins: [plugin.clone()], fetched_from_cache: false, last_error: "" }
+    let decoded = match parse_plugin_catalog_json(serialize_plugin_catalog_json(catalog)) {
+        .Some(value) => value
+        .None => demo_plugin_catalog("unknown")
+    }
+    assert decoded.plugins.len() == 1u64
+    assert decoded.plugins[0].description == plugin.description
+    assert decoded.plugins[0].status is .Outdated
+    let metas: Vec<InstalledMeta> = [InstalledMeta { package_folder: "PluginFolder", registry_id: "owner/plugin", version: "1.2.3", repository_url: "https://example.org/repo", sha256: "abc" }]
+    let decoded_metas = parse_installed_meta_json(serialize_installed_meta_json(metas))
+    assert decoded_metas.len() == 1u64
+    assert decoded_metas[0].registry_id == "owner/plugin"
+    assert decoded_metas[0].sha256 == "abc"
+}
+
+test "integration fallback and prompt contain contract details" {
+    let (state, _) = resolve_integration_state("missing", "1.0", true, true)
+    assert state is .Generic
+    let (blocked, _) = resolve_integration_state("missing", "1.0", false, true)
+    assert blocked is .Unavailable
+    let p = RegistryPlugin { id: "x/p", name: "Plugin", owner: "x", description: "desc", version: "1.0", installed_version: "", supported_driver_version: "0.6", max_supported_driver_version: "", repository_url: "https://example.org/repo", download_url: "", wiki_url: "", sha256: "", license_id: "MIT", category: "Filters", status: .Available, compatible: true, incompatible_reason: "", release_notes_url: "", package_folder: "" }
+    let schema = PluginConfigSchema { kind: .Filter, id: "x/p", name: "Plugin", enabled: true, params: [PluginParam { property: "Amount", label: "Amount", kind: .Float, value: "0.5", default_value: "0.0", min_val: 0.0, max_val: 1.0, step: 0.1, description: "Strength" }], has_unsupported: false, error: "" }
+    let prompt = build_agent_integration_prompt(p, .Some(schema))
+    assert prompt.contains("https://example.org/repo")
+    assert prompt.contains("0.5")
+    assert prompt.contains("#D83B38")
+}

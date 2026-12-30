@@ -1,0 +1,103 @@
+namespace tablet_controls
+
+@derive(Eq, Show, Copy)
+pub enum IntegrationState {
+    Native
+    Generic
+    Unavailable
+}
+@derive(Eq, Show, Copy)
+pub enum IntegrationSurface {
+    Plugins
+    Pen
+    Area
+    Bindings
+}
+
+@derive(Eq, Show)
+pub struct PluginIntegrationSpec {
+    pub plugin_id: str
+    pub state: IntegrationState
+    pub surface: IntegrationSurface
+    pub min_plugin_version: str
+    pub max_plugin_version: str
+    pub summary: str
+}
+
+pub fn registered_plugin_integrations() -> Vec<PluginIntegrationSpec> { [] }
+
+pub fn suggested_surface_for_category(category: str) -> IntegrationSurface {
+    match category {
+        "Pressure" => .Pen
+        "Area & Mapping" => .Area
+        "Bindings" => .Bindings
+        _ => .Plugins
+    }
+}
+
+pub fn resolve_integration_state(plugin_id: str, installed_version: str, compatible: bool, has_params: bool) -> (IntegrationState, IntegrationSurface) {
+    let surface = IntegrationSurface.Plugins
+    if !compatible { return (.Unavailable, surface) }
+    let specs = registered_plugin_integrations()
+    for i in 0..specs.len() {
+        let s = specs[i]
+        if s.plugin_id == plugin_id {
+            let low = s.min_plugin_version.is_empty() || compare_versions(installed_version, s.min_plugin_version) >= 0
+            let high = s.max_plugin_version.is_empty() || compare_versions(installed_version, s.max_plugin_version) <= 0
+            if low && high { return (.Native, s.surface) }
+        }
+    }
+    if has_params { (.Generic, surface) } else { (.Generic, surface) }
+}
+
+pub fn build_agent_integration_prompt(plugin: RegistryPlugin, schema: Option<PluginConfigSchema>) -> str {
+    let params = ""
+    if schema is .Some(s) {
+        if s.params.is_empty() { params = "No configuration parameters were discovered." }
+        for i in 0..s.params.len() {
+            let p = s.params[i]
+            params.push("\n- **${p.label}** (`${std.text.show(p.kind)}`): current `${p.value}`; default `${p.default_value}`. ${p.description}")
+        }
+    } else { params = "Configuration parameters have not been discovered yet." }
+    """
+# Nib native plugin integration: ${plugin.name}
+
+## Plugin details
+- Owner: ${plugin.owner}
+- Description: ${plugin.description}
+- Official repository: ${plugin.repository_url}
+- Wiki / release notes: ${plugin.wiki_url} / ${plugin.release_notes_url}
+- License: ${plugin.license_id}
+- Installed / selected version: ${plugin.installed_version} / ${plugin.version}
+- Supported OTD: ${plugin.supported_driver_version} through ${plugin.max_supported_driver_version}
+- Compatibility: ${if plugin.compatible { "compatible" } else { plugin.incompatible_reason }}
+
+## Discovered parameters
+${params}
+
+## Nib design system and architecture
+Use warm paper `#F7F4EE`, warm stone `#EDE9DF`, carbon ink `#131313`, signal red `#D83B38`, and graphite `#77746F`. Use DM Sans or Space Grotesk for interface text, IBM Plex Mono for technical values, and rounded dualtone Coolicons (`ci:*`).
+
+Preserve the original OpenTabletDriver plugin as the execution backend. Design a bespoke Blood configuration experience with meaningful visualizations, interactive previews, presets, contextual controls, and real plugin parameters. Clearly label simulated values versus measured behavior. Register the version-bounded integration in `app/plugin_integration.blood` and integrate it into the appropriate `Pen`, `Area`, `Bindings`, or `Plugins` surface. Keep install, update, and uninstall lifecycle controls independent from configuration.
+
+Verify with `blood check`, `blood test`, and 2× headless renders for the affected surface.
+"""
+}
+
+pub fn copy_text_to_clipboard(text: str) -> Result<(), str> needs { std.sys.Process } {
+    let candidates: Vec<(str, Vec<str>)> = if std.os.target_os() == 1u8 { [("pbcopy", [])] }
+        else if std.os.target_os() == 2u8 { [("clip.exe", [])] }
+        else { [("wl-copy", []), ("xclip", ["-selection", "clipboard"]), ("xsel", ["--clipboard", "--input"])] }
+    for i in 0..candidates.len() {
+        let (prog, args) = candidates[i]
+        let cmd = std.sys.command(prog)
+        for j in 0..args.len() { std.sys.arg(mut cmd, args[j]) }
+        let child = std.sys.spawn_stdin(cmd) catch { _ => continue }
+        let bytes = std.bytes.of_str(text)
+        let wrote = true
+        child.write_all(bytes.view_of()) catch { _ => wrote = false }
+        let out = std.sys.PipeChild.close(move child) catch { _ => continue }
+        if wrote && !out.timed_out && out.status == (std.sys.Exit.Code { code: 0u8 }) { return .Ok(()) }
+    }
+    .Err("No supported clipboard utility was available.")
+}

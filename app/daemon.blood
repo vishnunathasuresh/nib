@@ -130,7 +130,13 @@ pub fn send_daemon_command(cmd: str) -> bool needs { std.sys.Env, std.sys.Fs, st
 }
 
 priv fn spawn_panel_detached() needs { std.sys.Process } {
-    let exe = std.sys.Process.self_path() catch { _ => "tablet-controls" }
+    let raw_exe = std.sys.Process.self_path() catch { _ => "nib" }
+    let exe = if raw_exe.ends_with(" (deleted)") {
+        let end = raw_exe.len() - 10u64
+        raw_exe[0u64..end].clone()
+    } else {
+        raw_exe
+    }
     let os = std.os.target_os()
     if os == 2u8 {
         let cmd = std.sys.command("powershell")

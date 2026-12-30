@@ -1,4 +1,4 @@
-# Universal Windows Installer for Tablet Controls (Blood Native + OpenTabletDriver)
+# Universal Windows Installer for nib (Blood Native + OpenTabletDriver)
 param(
     [string]$Device = "",
     [switch]$SkipPlugin,
@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "==> Tablet Controls Installer (Windows)" -ForegroundColor Cyan
+Write-Host "==> nib Installer (Windows)" -ForegroundColor Cyan
 
 # 1. Load integrated devices from devices\*\device.json
 $Manifests = Get-ChildItem -Path (Join-Path $Root "devices") -Filter "device.json" -Recurse | ForEach-Object {
@@ -120,6 +120,6 @@ if (-not $SkipPlugin -and (Get-Command otd -ErrorAction SilentlyContinue) -and (
 }
 
 Write-Host ""
-Write-Host "Installed Tablet Controls for $($Matched.name)!" -ForegroundColor Green
+Write-Host "Installed nib for $($Matched.name)!" -ForegroundColor Green
 Write-Host "  Binary:   $InstallDir\tablet-controls.exe"
 Write-Host "  Settings: $CfgFile"

@@ -126,6 +126,24 @@ priv fn push_unique_ci(mut list: Vec<str>, item: str) {
     list.push(item.clone())
 }
 
+pub fn probe_status_fast(device: DeviceSpec) -> DeviceStatus needs { std.sys.Fs, std.sys.Process } {
+    let os = std.os.target_os()
+    let connected = if os == 0u8 {
+        probe_usb_connected(USB_SYSFS_ROOT, device.usb)
+    } else {
+        true
+    }
+    let running_apps: Vec<str> = []
+    if os == 0u8 {
+        if run_cmd("hyprctl", ["-j", "clients"], 350u64) is .Some(out) {
+            if exit_ok(out) {
+                running_apps = parse_hyprland_clients(out.stdout)
+            }
+        }
+    }
+    DeviceStatus { connected, filter_loaded: connected, running_apps }
+}
+
 pub fn probe_status(device: DeviceSpec) -> DeviceStatus needs { std.sys.Fs, std.sys.Process } {
     let os = std.os.target_os()
     let connected = if os == 0u8 {
@@ -205,22 +223,17 @@ pub fn read_area_config(device: DeviceSpec) -> Result<AreaConfig, str> needs { s
             if !ds.is_empty() { cfg.displays = move ds }
         }
     }
-    if run_cmd("otd", ["getoutputmode", device.otd.tablet_name.clone()], 3000u64) is .Some(out) {
-        if exit_ok(out) {
-            let lower = ascii_lower(out.stdout)
-            if lower.contains("relative") { cfg.output_mode = "Relative Mode" }
-            else { cfg.output_mode = "Absolute Mode" }
-        }
-    }
     let tmp_path = private_otd_export_path()
     defer { let _ = std.sys.Fs.remove(tmp_path) catch { _ => () } }
     let save_ok = match run_cmd("otd", ["save", tmp_path.clone()], 5000u64) {
         .Some(o) => exit_ok(o)
         .None => false
     }
+    if !save_ok { return .Err("OpenTabletDriver could not export the current working area.") }
     if save_ok {
         let export_text = std.sys.Fs.read_text(tmp_path) catch { _ => "" }
-        if !export_text.is_empty() {
+        if export_text.is_empty() { return .Err("OpenTabletDriver returned an empty working area export.") }
+        {
             let raw = std.bytes.of_str(export_text)
             let root = std.json.Cursor.new(raw.view_of())
             if (root.opt_field("Profiles") catch { _ => .None }) is .Some(profs) {
@@ -228,6 +241,11 @@ pub fn read_area_config(device: DeviceSpec) -> Result<AreaConfig, str> needs { s
                 while (it.next_elem() catch { _ => .None }) is .Some(pr) {
                     let tname = pr.str_or("Tablet", "") catch { _ => "" }
                     if eq_ignore_ascii_case(tname, device.otd.tablet_name) {
+                        if (pr.opt_field("OutputMode") catch { _ => .None }) is .Some(om) {
+                            let om_path = om.str_or("Path", "") catch { _ => "" }
+                            if ascii_lower(om_path).contains("relative") { cfg.output_mode = "Relative Mode" }
+                            else { cfg.output_mode = "Absolute Mode" }
+                        }
                         if (pr.opt_field("AbsoluteModeSettings") catch { _ => .None }) is .Some(ams) {
                             cfg.lock_aspect_ratio = ams.bool_or("LockAspectRatio", true) catch { _ => true }
                             cfg.clipping = ams.bool_or("EnableClipping", true) catch { _ => true }
@@ -256,13 +274,31 @@ pub fn apply_area_config(device: DeviceSpec, cfg: AreaConfig) -> Result<AreaConf
     } else {
         "OpenTabletDriver.Desktop.Output.AbsoluteMode"
     }
-    let _ = run_cmd("otd", ["setoutputmode", tname.clone(), mode_path], 5000u64)
-    let _ = run_cmd("otd", ["settabletarea", tname.clone(), "${cfg.tablet_w}", "${cfg.tablet_h}", "${cfg.tablet_x}", "${cfg.tablet_y}", "${cfg.rotation}"], 5000u64)
-    let _ = run_cmd("otd", ["setlockaspectratio", tname.clone(), if cfg.lock_aspect_ratio { "true" } else { "false" }], 5000u64)
-    let _ = run_cmd("otd", ["setenableclipping", tname.clone(), if cfg.clipping { "true" } else { "false" }], 5000u64)
-    let _ = run_cmd("otd", ["setenablearealimiting", tname.clone(), if cfg.area_limiting { "true" } else { "false" }], 5000u64)
+    match run_cmd("otd", ["setoutputmode", tname.clone(), mode_path], 5000u64) {
+        .Some(o) if exit_ok(o) => ()
+        _ => return .Err("Could not set the OpenTabletDriver output mode; earlier changes may remain active.")
+    }
+    match run_cmd("otd", ["settabletarea", tname.clone(), "${cfg.tablet_w}", "${cfg.tablet_h}", "${cfg.tablet_x}", "${cfg.tablet_y}", "${cfg.rotation}"], 5000u64) {
+        .Some(o) if exit_ok(o) => ()
+        _ => return .Err("Could not set the OpenTabletDriver tablet area; earlier changes may remain active.")
+    }
+    match run_cmd("otd", ["setlockaspectratio", tname.clone(), if cfg.lock_aspect_ratio { "true" } else { "false" }], 5000u64) {
+        .Some(o) if exit_ok(o) => ()
+        _ => return .Err("Could not set the OpenTabletDriver aspect lock; earlier changes may remain active.")
+    }
+    match run_cmd("otd", ["setenableclipping", tname.clone(), if cfg.clipping { "true" } else { "false" }], 5000u64) {
+        .Some(o) if exit_ok(o) => ()
+        _ => return .Err("Could not set OpenTabletDriver clipping; earlier changes may remain active.")
+    }
+    match run_cmd("otd", ["setenablearealimiting", tname.clone(), if cfg.area_limiting { "true" } else { "false" }], 5000u64) {
+        .Some(o) if exit_ok(o) => ()
+        _ => return .Err("Could not set OpenTabletDriver area limiting; earlier changes may remain active.")
+    }
     if cfg.display_index >= 0 {
-        let _ = run_cmd("otd", ["maptodisplayindex", tname.clone(), "${cfg.display_index}"], 5000u64)
+        match run_cmd("otd", ["maptodisplayindex", tname.clone(), "${cfg.display_index}"], 5000u64) {
+            .Some(o) if exit_ok(o) => ()
+            _ => return .Err("Could not map the tablet to the selected display; earlier changes may remain active.")
+        }
     }
     match run_cmd("otd", ["save-defaults"], 5000u64) {
         .Some(o) if exit_ok(o) => ()
@@ -572,8 +608,15 @@ pub fn uninstall_driver_plugin(device: DeviceSpec, package_name: str) -> Result<
 
 pub fn install_driver_plugin_zip(device: DeviceSpec, zip_path: str) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
     let trimmed = zip_path.trim()
-    if !trimmed.starts_with("/") || !trimmed.ends_with(".zip") {
+    let os = std.os.target_os()
+    let absolute = if os == 2u8 {
+        (trimmed.len() >= 3u64 && trimmed.byte(1u64) == 58u8 && (trimmed.byte(2u64) == 92u8 || trimmed.byte(2u64) == 47u8)) || trimmed.starts_with("\\\\")
+    } else { trimmed.starts_with("/") }
+    if !absolute || !ascii_lower(trimmed).ends_with(".zip") {
         return .Err("Provide an absolute path to a .zip OpenTabletDriver plugin archive.")
+    }
+    if !(std.sys.Fs.exists(trimmed) catch { _ => false }) {
+        return .Err("The plugin ZIP file does not exist or cannot be accessed.")
     }
     match run_cmd("otd", ["installplugin", trimmed], 20000u64) {
         .Some(o) if exit_ok(o) => {
