@@ -85,13 +85,8 @@ blood test && ./scripts/build-app.sh`;
             photography, and tested OpenTabletDriver profile mappings.
           </p>
         </div>
-        <a
-          href="https://github.com/vishnunathasuresh/nib/blob/main/devices/README.md"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="quiet-link"
-        >
-          View device registry ↗
+        <a href="/devices" class="quiet-link">
+          All supported devices →
         </a>
       </div>
 
@@ -149,7 +144,7 @@ blood test && ./scripts/build-app.sh`;
 
               <div class="device-card__foot">
                 <span class="device-card__otd">OTD profile: {device.otd.tabletName}</span>
-                <a href="#install" class="device-card__action">Download →</a>
+                <a href={`/devices/${device.id}`} class="device-card__action">Details →</a>
               </div>
             </div>
           </article>
@@ -322,7 +317,7 @@ blood test && ./scripts/build-app.sh`;
       <a href="https://github.com/vishnunathasuresh/nib" target="_blank" rel="noopener noreferrer">GitHub</a>
       <a href="https://github.com/vishnunathasuresh/nib/blob/main/skills/tablet-setup/SKILL.md" target="_blank" rel="noopener noreferrer">Setup Skill</a>
       <a href="https://github.com/vishnunathasuresh/nib/blob/main/skills/add-tablet-device/SKILL.md" target="_blank" rel="noopener noreferrer">Add Device Skill</a>
-      <a href="https://github.com/vishnunathasuresh/nib/blob/main/devices/README.md" target="_blank" rel="noopener noreferrer">Supported Devices</a>
+      <a href="/devices">Supported Devices</a>
       <a href="https://blood-lang.org/" target="_blank" rel="noopener noreferrer">Blood</a>
       <a href="https://opentabletdriver.net/" target="_blank" rel="noopener noreferrer">OpenTabletDriver</a>
     </nav>

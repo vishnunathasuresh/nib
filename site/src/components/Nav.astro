@@ -1,20 +1,26 @@
 ---
 import NibMark from './NibMark.astro';
+
+interface Props {
+  active?: 'home' | 'devices';
+}
+
+const { active = 'home' } = Astro.props;
 ---
 
 <header class="site-nav" id="site-nav">
   <div class="site-nav__inner container">
-    <a href="#top" class="site-nav__brand" aria-label="nib home">
+    <a href="/" class="site-nav__brand" aria-label="nib home">
       <NibMark width={28} height={21} strokeColor="#EDE9DF" />
       <span class="site-nav__wordmark">nib<span class="site-nav__dot">.</span></span>
     </a>
 
     <nav class="site-nav__links" aria-label="Primary">
-      <a href="#remap">Remap</a>
-      <a href="#territory">Area</a>
-      <a href="#pressure">Pressure</a>
-      <a href="#support">Devices</a>
-      <a href="#install">Install</a>
+      <a href="/#remap">Remap</a>
+      <a href="/#territory">Area</a>
+      <a href="/#pressure">Pressure</a>
+      <a href="/devices" class={active === 'devices' ? 'is-active' : undefined}>Devices</a>
+      <a href="/#install">Install</a>
     </nav>
 
     <div class="site-nav__actions">
@@ -32,7 +38,7 @@ import NibMark from './NibMark.astro';
           />
         </svg>
       </a>
-      <a href="#install" class="btn btn--primary btn--sm">Install</a>
+      <a href="/#install" class="btn btn--primary btn--sm">Install</a>
     </div>
   </div>
 </header>
@@ -99,7 +105,8 @@ import NibMark from './NibMark.astro';
     transition: color 180ms ease;
   }
 
-  .site-nav__links a:hover {
+  .site-nav__links a:hover,
+  .site-nav__links a.is-active {
     color: var(--ink-primary);
   }
 

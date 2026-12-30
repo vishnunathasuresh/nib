@@ -1,0 +1,701 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import Nav from '../../components/Nav.astro';
+import NibMark from '../../components/NibMark.astro';
+import { getSupportedDevices, type DeviceManifest } from '../../lib/devices';
+
+export function getStaticPaths() {
+  const devices = getSupportedDevices();
+  return devices.map((device) => ({
+    params: { id: device.id },
+    props: { device },
+  }));
+}
+
+interface Props {
+  device: DeviceManifest;
+}
+
+const { device } = Astro.props;
+const tabletW = device.assets.tabletWidth;
+const tabletH = device.assets.tabletHeight;
+const penW = device.assets.penWidth ?? 108;
+const penH = device.assets.penHeight ?? 405;
+const expressNodes = device.controls.express;
+const softNodes = device.controls.soft;
+const penNodes = device.controls.pen;
+const bounds = device.softZoneBounds;
+const ring = device.ring;
+
+const setupPrompt = `Set up nib for my ${device.name} from https://github.com/vishnunathasuresh/nib and read its skill.`;
+
+const capabilities = [
+  { label: 'Express keys', enabled: device.capabilities.pressKeys },
+  { label: 'Touch ring', enabled: device.capabilities.touchRing },
+  { label: 'Soft keys', enabled: device.capabilities.softKeys },
+  { label: 'Pressure curve', enabled: device.capabilities.pressureCurve },
+  { label: 'Pen buttons', enabled: device.capabilities.penButtons },
+];
+---
+
+<Layout
+  title={`${device.name} — Supported devices — nib.`}
+  description={`Verified hardware manifest, control coordinates, USB IDs, and OpenTabletDriver profile for ${device.name} in nib.`}
+>
+  <Nav active="devices" />
+
+  <main class="detail-page">
+    <section class="detail-hero">
+      <div class="detail-hero__glow" aria-hidden="true"></div>
+      <div class="container">
+        <a href="/devices" class="back-link">← All supported devices</a>
+
+        <div class="detail-head">
+          <div>
+            <span class="detail-brand">{device.brand}</span>
+            <h1 class="detail-title">{device.name}</h1>
+          </div>
+          <span class="detail-slug code-inline">{device.id}</span>
+        </div>
+
+        <div class={`detail-stage ${device.penImageUrl ? 'detail-stage--with-pen' : ''}`}>
+          <div class="detail-tablet" style={`aspect-ratio: ${tabletW} / ${tabletH}`}>
+            <img
+              src={device.tabletImageUrl}
+              alt={`${device.name} drawing tablet`}
+              width={tabletW}
+              height={tabletH}
+              fetchpriority="high"
+              decoding="async"
+            />
+            <svg
+              class="detail-overlay"
+              viewBox={`0 0 ${tabletW} ${tabletH}`}
+              fill="none"
+              aria-hidden="true"
+            >
+              {bounds && (
+                <rect
+                  x={bounds.x}
+                  y={bounds.y}
+                  width={bounds.width}
+                  height={bounds.height}
+                  stroke="rgba(216, 59, 56, 0.72)"
+                  stroke-width="1.4"
+                  fill="rgba(216, 59, 56, 0.04)"
+                />
+              )}
+              {ring && (
+                <g>
+                  <circle cx={ring.centerX} cy={ring.centerY} r="38" stroke="#D83B38" stroke-width="1.4" stroke-dasharray="6 4" />
+                  <circle cx={ring.centerX} cy={ring.centerY} r="13" stroke="#EDE9DF" stroke-width="1.35" />
+                  <circle cx={ring.centerX} cy={ring.centerY} r="3" fill="#D83B38" />
+                </g>
+              )}
+              {expressNodes.map((n) => (
+                <g>
+                  <circle cx={n.x} cy={n.y} r="7.5" fill="rgba(12,12,11,0.85)" stroke="#D83B38" stroke-width="1.3" />
+                  <circle cx={n.x} cy={n.y} r="2.2" fill="#EDE9DF" />
+                </g>
+              ))}
+              {softNodes.map((s) => (
+                <circle cx={s.x} cy={s.y + 4} r="2.2" fill="#EDE9DF" />
+              ))}
+            </svg>
+          </div>
+
+          {device.penImageUrl && (
+            <div class="detail-pen" style={`aspect-ratio: ${penW} / ${penH}`}>
+              <img
+                src={device.penImageUrl}
+                alt={`${device.brand} ${device.penModel ?? 'stylus'}`}
+                width={penW}
+                height={penH}
+                fetchpriority="high"
+                decoding="async"
+              />
+              <svg
+                class="detail-overlay"
+                viewBox={`0 0 ${penW} ${penH}`}
+                fill="none"
+                aria-hidden="true"
+              >
+                {penNodes.map((b) => (
+                  <circle cx={b.x} cy={b.y} r="6" fill="rgba(12,12,11,0.85)" stroke="#D83B38" stroke-width="1.4" />
+                ))}
+              </svg>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+
+    <section class="detail-specs-section">
+      <div class="container">
+        <div class="spec-grid">
+          <div class="spec-block">
+            <h2>Hardware &amp; driver</h2>
+            <dl class="spec-list">
+              <div>
+                <dt>Brand</dt>
+                <dd>{device.brand}</dd>
+              </div>
+              <div>
+                <dt>Model</dt>
+                <dd>{device.model}</dd>
+              </div>
+              <div>
+                <dt>Stylus</dt>
+                <dd>{device.penModel ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>OTD profile</dt>
+                <dd>{device.otd.tabletName}</dd>
+              </div>
+              <div class="spec-item--wide">
+                <dt>Filter ID</dt>
+                <dd class="code-inline">{device.otd.filterId}</dd>
+              </div>
+              <div>
+                <dt>USB Vendor ID</dt>
+                <dd class="code-inline">{device.usb.vendorId}</dd>
+              </div>
+              <div>
+                <dt>USB Product IDs</dt>
+                <dd class="code-inline">{device.usb.productIds.join(', ')}</dd>
+              </div>
+              <div>
+                <dt>USB Names</dt>
+                <dd>{device.usb.productNames.join(', ')}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="spec-block">
+            <h2>Capabilities</h2>
+            <ul class="cap-list">
+              {capabilities.map((cap) => (
+                <li class={cap.enabled ? 'is-on' : 'is-off'}>
+                  <span class="cap-dot" aria-hidden="true"></span>
+                  <span>{cap.label}</span>
+                  <span class="cap-state">{cap.enabled ? 'Supported' : 'Not present'}</span>
+                </li>
+              ))}
+            </ul>
+
+            <dl class="count-row">
+              <div>
+                <dt>Express keys</dt>
+                <dd class="num">{expressNodes.length}</dd>
+              </div>
+              <div>
+                <dt>Soft keys</dt>
+                <dd class="num">{softNodes.length}</dd>
+              </div>
+              <div>
+                <dt>Pen buttons</dt>
+                <dd class="num">{penNodes.length}</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        {ring && ring.modes.length > 0 && (
+          <div class="ring-band">
+            <h2>Touch ring modes</h2>
+            <div class="ring-grid">
+              {ring.modes.map((mode) => (
+                <div class="ring-item">
+                  <h3>{mode.label}</h3>
+                  <p>
+                    Clockwise: <span class="code-inline">{mode.normalLabel}</span>
+                    <br />
+                    Counterclockwise: <span class="code-inline">{mode.reverseLabel}</span>
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div class="setup-band">
+          <div class="setup-band__head">
+            <div>
+              <h2>Install for {device.name}</h2>
+              <p>
+                Copy the setup skill prompt for your coding agent, or jump straight to the direct
+                installer.
+              </p>
+            </div>
+            <a href="/#install" class="btn btn--secondary">Direct install</a>
+          </div>
+
+          <button
+            type="button"
+            class="copy-row"
+            data-copy={setupPrompt}
+            aria-label={`Copy setup skill prompt for ${device.name}`}
+          >
+            <code class="code-inline">{setupPrompt}</code>
+            <span class="copy-row__btn" aria-live="polite">Copy</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container site-footer__inner">
+      <div class="site-footer__brand">
+        <NibMark width={24} height={18} strokeColor="#EDE9DF" />
+        <span class="site-footer__wordmark">nib<span class="site-footer__dot">.</span></span>
+        <span class="site-footer__tag">Don't adapt. Remap.</span>
+      </div>
+
+      <nav class="site-footer__links" aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="/devices">Devices</a>
+        <a href="/#install">Install</a>
+        <a href="https://github.com/vishnunathasuresh/nib" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://blood-lang.org/" target="_blank" rel="noopener noreferrer">Blood</a>
+        <a href="https://opentabletdriver.net/" target="_blank" rel="noopener noreferrer">OpenTabletDriver</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    const nav = document.getElementById('site-nav');
+    const updateNav = () => nav?.classList.toggle('is-scrolled', window.scrollY > 24);
+    updateNav();
+    window.addEventListener('scroll', updateNav, { passive: true });
+
+    document.querySelectorAll<HTMLElement>('[data-copy]').forEach((btn) => {
+      let timer: number | undefined;
+      btn.addEventListener('click', async () => {
+        const text = btn.dataset.copy;
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        const status = btn.querySelector<HTMLElement>('.copy-row__btn') ?? btn;
+        const original = status.dataset.origLabel ?? status.textContent ?? 'Copy';
+        status.dataset.origLabel = original;
+        status.textContent = 'Copied';
+        btn.dataset.copied = 'true';
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          status.textContent = original;
+          delete btn.dataset.copied;
+        }, 1700);
+      });
+    });
+  </script>
+</Layout>
+
+<style>
+  .detail-page {
+    min-height: calc(100vh - 108px);
+    background: var(--bg-void);
+  }
+
+  .detail-hero {
+    position: relative;
+    padding-top: clamp(112px, 13vh, 148px);
+    padding-bottom: clamp(48px, 6vw, 80px);
+    overflow: clip;
+  }
+
+  .detail-hero__glow {
+    position: absolute;
+    top: -180px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(1040px, 125vw);
+    height: 480px;
+    background: radial-gradient(
+      ellipse 56% 48% at 50% 24%,
+      rgba(216, 59, 56, 0.16) 0%,
+      rgba(94, 23, 22, 0.06) 52%,
+      transparent 78%
+    );
+    pointer-events: none;
+  }
+
+  .back-link {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.88rem;
+    font-weight: 500;
+    color: var(--ink-secondary);
+    transition: color 160ms ease;
+    margin-bottom: 24px;
+  }
+
+  .back-link:hover {
+    color: var(--ink-primary);
+  }
+
+  .detail-head {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px 24px;
+  }
+
+  .detail-brand {
+    display: block;
+    font-size: 0.92rem;
+    font-weight: 500;
+    color: var(--ink-muted);
+    margin-bottom: 6px;
+  }
+
+  .detail-title {
+    font-family: var(--font-display);
+    font-size: clamp(2.6rem, 6vw, 4.5rem);
+    font-weight: 700;
+    line-height: 1.02;
+    letter-spacing: -0.034em;
+    color: var(--ink-primary);
+  }
+
+  .detail-slug {
+    font-size: 0.86rem;
+    color: var(--ink-secondary);
+    padding-bottom: 8px;
+  }
+
+  .detail-stage {
+    position: relative;
+    z-index: 1;
+    margin-top: clamp(32px, 5vw, 56px);
+    padding: clamp(28px, 4.5vw, 56px);
+    border-radius: 20px;
+    background: radial-gradient(
+      ellipse 72% 68% at 50% 48%,
+      rgba(237, 233, 223, 0.08) 0%,
+      rgba(216, 59, 56, 0.04) 45%,
+      #0B0B0A 82%
+    );
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    justify-items: center;
+    gap: clamp(24px, 4vw, 56px);
+  }
+
+  .detail-stage--with-pen {
+    grid-template-columns: minmax(0, 1fr) 128px;
+  }
+
+  .detail-tablet,
+  .detail-pen {
+    position: relative;
+    width: 100%;
+  }
+
+  .detail-tablet {
+    max-width: 820px;
+    filter: drop-shadow(0 32px 54px rgba(0, 0, 0, 0.82));
+  }
+
+  .detail-pen {
+    filter: drop-shadow(0 24px 40px rgba(0, 0, 0, 0.82));
+  }
+
+  .detail-tablet img,
+  .detail-pen img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .detail-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .detail-specs-section {
+    padding-bottom: clamp(88px, 11vw, 148px);
+  }
+
+  .spec-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(40px, 6vw, 80px);
+    padding-top: 36px;
+    border-top: 1px solid var(--line-default);
+  }
+
+  .spec-block h2,
+  .ring-band h2,
+  .setup-band h2 {
+    font-family: var(--font-display);
+    font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+    font-weight: 700;
+    letter-spacing: -0.022em;
+    color: var(--ink-primary);
+  }
+
+  .spec-list {
+    margin-top: 24px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 28px;
+  }
+
+  .spec-item--wide {
+    grid-column: 1 / -1;
+  }
+
+  .spec-list dt {
+    font-size: 0.8rem;
+    color: var(--ink-muted);
+    margin-bottom: 4px;
+  }
+
+  .spec-list dd {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 500;
+    color: var(--ink-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .cap-list {
+    list-style: none;
+    padding: 0;
+    margin-top: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .cap-list li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line-subtle);
+    font-size: 0.95rem;
+    color: var(--ink-primary);
+  }
+
+  .cap-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--signal);
+    flex: none;
+  }
+
+  .cap-list li.is-off {
+    color: var(--ink-muted);
+  }
+
+  .cap-list li.is-off .cap-dot {
+    background: var(--line-default);
+  }
+
+  .cap-state {
+    margin-left: auto;
+    font-size: 0.82rem;
+    color: var(--ink-muted);
+  }
+
+  .count-row {
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .count-row dt {
+    font-size: 0.8rem;
+    color: var(--ink-muted);
+    margin-bottom: 4px;
+  }
+
+  .count-row dd {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.8rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--ink-primary);
+  }
+
+  .ring-band,
+  .setup-band {
+    margin-top: clamp(56px, 7vw, 88px);
+    padding-top: 36px;
+    border-top: 1px solid var(--line-subtle);
+  }
+
+  .ring-grid {
+    margin-top: 24px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 24px 36px;
+  }
+
+  .ring-item h3 {
+    font-family: var(--font-display);
+    font-size: 1.08rem;
+    font-weight: 600;
+    color: var(--ink-primary);
+    margin-bottom: 6px;
+  }
+
+  .ring-item p {
+    font-size: 0.9rem;
+    line-height: 1.65;
+    color: var(--ink-secondary);
+  }
+
+  .ring-item .code-inline {
+    color: var(--ink-primary);
+  }
+
+  .setup-band__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 32px;
+    margin-bottom: 20px;
+  }
+
+  .setup-band__head p {
+    margin-top: 8px;
+    font-size: 0.95rem;
+    color: var(--ink-secondary);
+    max-width: 54ch;
+  }
+
+  .copy-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 18px 20px;
+    background: #121210;
+    border-radius: 12px;
+    text-align: left;
+    transition: background-color 180ms ease, transform 120ms ease;
+  }
+
+  .copy-row:hover {
+    background: #1A1917;
+  }
+
+  .copy-row:active {
+    transform: scale(0.994);
+  }
+
+  .copy-row code {
+    color: var(--ink-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .copy-row__btn {
+    flex: none;
+    font-size: 0.84rem;
+    font-weight: 500;
+    color: var(--ink-secondary);
+  }
+
+  .copy-row:hover .copy-row__btn {
+    color: var(--ink-primary);
+  }
+
+  .copy-row[data-copied='true'] .copy-row__btn {
+    color: var(--signal-bright);
+  }
+
+  .site-footer {
+    background: var(--bg-void);
+    border-top: 1px solid var(--line-subtle);
+    padding-block: 36px;
+  }
+
+  .site-footer__inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px 32px;
+  }
+
+  .site-footer__brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .site-footer__wordmark {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.1rem;
+    letter-spacing: -0.02em;
+  }
+
+  .site-footer__dot {
+    color: var(--signal);
+  }
+
+  .site-footer__tag {
+    font-size: 0.86rem;
+    color: var(--ink-muted);
+    margin-left: 6px;
+  }
+
+  .site-footer__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+  }
+
+  .site-footer__links a {
+    font-size: 0.86rem;
+    color: var(--ink-secondary);
+    transition: color 160ms ease;
+  }
+
+  .site-footer__links a:hover {
+    color: var(--ink-primary);
+  }
+
+  @media (max-width: 820px) {
+    .detail-stage--with-pen {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .detail-pen {
+      display: none;
+    }
+
+    .spec-grid,
+    .spec-list {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
