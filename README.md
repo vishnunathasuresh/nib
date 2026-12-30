@@ -145,7 +145,6 @@ devices/                      # Declarative multi-device registry & JSON Schema 
 skills/                       # Ready-to-run coding agent skills (tablet-setup & add-tablet-device)
 assets/                       # Brand mark, icon, and README visuals
 scripts/                      # Build & wgpu-native helpers
-omarchy/                      # Optional Omarchy status-bar widget
 ```
 
 ```sh
