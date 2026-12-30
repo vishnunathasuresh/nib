@@ -64,6 +64,11 @@ Multiple users' coding agents add devices in parallel. To keep device PRs confli
   - `devices/device.schema.json`
   - any other `devices/<other-slug>/` directory
 
+## Icon & Visual Asset Standard
+
+- **UI icons (`app/assets/icons/`):** Use official **Coolicons** (`ci:*`, rounded `2px` stroke) styled as **rounded dualtone** (`18–22%` inner fill matching stroke) in the **nib** palette (`#D83B38` primary, `#77746F` muted, `#131313` ink, `#FFFFFF` on red accents) at `48×48` RGBA PNG. Never invent random icons or mix unrelated icon packs; pick semantically accurate Coolicons glyphs (avoid empty rectangles or spindly non-Coolicons glyphs).
+- **Hardware & app assets:** Use official manufacturer product photos (`devices/<slug>/assets/{tablet,pen}.png`) and official app logos (`app/assets/apps/*.png`).
+
 ## Verification Commands
 
 ```sh

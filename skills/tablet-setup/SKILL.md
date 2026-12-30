@@ -1,11 +1,11 @@
 ---
 name: tablet-setup
-description: Set up all prerequisites (OpenTabletDriver, udev/kernel drivers, .NET filter plugin, Blood toolchain, wgpu-native GPU UI deps) and install Tablet Controls for an integrated drawing tablet. Use when a user wants to install, configure, or troubleshoot Tablet Controls on Linux.
+description: Set up all prerequisites (OpenTabletDriver, udev/kernel drivers, .NET filter plugin, Blood toolchain, wgpu-native GPU UI deps) and install nib for an integrated drawing tablet. Use when a user wants to install, configure, or troubleshoot nib on Linux, macOS, or Windows.
 ---
 
-# Tablet Controls — Prerequisite & Device Setup
+# nib — Prerequisite & Device Setup
 
-Use this skill to install every prerequisite and configure **Tablet Controls** (the native Blood GPU desktop app + OpenTabletDriver filter) for a user's drawing tablet on Linux.
+Use this skill to install every prerequisite and configure **nib** (the native Blood GPU desktop app + universal OpenTabletDriver filter) for a user's drawing tablet.
 
 ## 1. Detect the user's connected tablet
 
@@ -110,6 +110,7 @@ Run the built-in Blood setup helper to automatically scan for a free keyboard bi
 
 - **Minimal memory footprint:** `tablet-controls --daemon` holds **0 MB of GPU/Vulkan/Metal/D3D12 memory** while idle (~3 MB RSS, 0% CPU) and spawns/dismisses the floating overlay panel on demand when `tablet-controls toggle` is invoked.
 - **Offer OS plugins:** After `--setup` reports installed OTD packages/filters/tools, offer to enable `Hs610Controls` (universal per-app filter) and any OS-relevant OpenTabletDriver filters or integrations (e.g., Hyprland IPC focus tracking + `notify-send` OSD on Linux, Accessibility focus tracking on macOS, Windows Ink / VMulti on Windows).
+- **Icons & assets:** When installing or extending UI assets, keep the official **Coolicons (`ci:*`) rounded dualtone** icon set in `app/assets/icons/` (installed to `~/.local/share/tablet-controls/icons`) and official app logos in `app/assets/apps/` — do not substitute random or generated icons.
 
 ## 7. Optional: Omarchy bar widget
 
