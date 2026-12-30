@@ -1,0 +1,142 @@
+---
+interface Props {
+  width?: number;
+  height?: number;
+  strokeColor?: string;
+  animated?: boolean;
+  class?: string;
+}
+
+const {
+  width = 32,
+  height = 24,
+  strokeColor = '#EDE9DF',
+  animated = false,
+  class: className = '',
+} = Astro.props;
+---
+
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width={width}
+  height={height}
+  viewBox="0 0 32 24"
+  fill="none"
+  class:list={['nib-mark', { 'nib-mark--animated': animated }, className]}
+  aria-hidden="true"
+>
+  <path
+    class="nib-mark__body"
+    d="M 16.2 22 L 6 22 A 4 4 0 0 1 2 18 L 2 6 A 4 4 0 0 1 6 2 L 26 2 A 4 4 0 0 1 30 6 L 30 12.2 L 19.6 22"
+    stroke={strokeColor}
+    stroke-width="2.3"
+    stroke-linecap="butt"
+    stroke-linejoin="miter"
+  />
+  <polygon
+    class="nib-mark__chamfer"
+    points="18.2,23.1 20.6,23.1 31.1,12.8 31.1,11.2 18.2,22.2"
+    fill={strokeColor}
+  />
+  {animated && (
+    <path
+      class="nib-mark__sheen"
+      d="M 30.2 12.0 L 19.5 22.3"
+      stroke="#EA4C48"
+      stroke-width="2.4"
+      stroke-linecap="butt"
+    />
+  )}
+  <rect class="nib-mark__key nib-mark__key--1" x="6.2" y="6.0" width="3.8" height="3.8" rx="0.3" fill="#D83B38" />
+  <rect class="nib-mark__key nib-mark__key--2" x="6.2" y="14.2" width="3.8" height="3.8" rx="0.3" fill="#D83B38" />
+</svg>
+
+<style>
+  .nib-mark {
+    flex-shrink: 0;
+    overflow: visible;
+  }
+
+  .nib-mark--animated .nib-mark__body {
+    stroke-dasharray: 98;
+    stroke-dashoffset: 98;
+    animation: nib-draw-body 0.9s cubic-bezier(0.22, 0.9, 0.32, 1) 0.1s forwards;
+  }
+
+  .nib-mark--animated .nib-mark__chamfer {
+    animation: nib-slice 0.58s cubic-bezier(0.16, 0.9, 0.28, 1) 0.04s both;
+  }
+
+  .nib-mark--animated .nib-mark__sheen {
+    stroke-dasharray: 18;
+    stroke-dashoffset: 18;
+    animation: nib-sheen-sweep 7s cubic-bezier(0.4, 0, 0.2, 1) 1.6s infinite;
+  }
+
+  .nib-mark--animated .nib-mark__key--1 {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: nib-key-in 0.42s cubic-bezier(0.22, 1.28, 0.36, 1) 0.5s both;
+  }
+
+  .nib-mark--animated .nib-mark__key--2 {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: nib-key-in 0.42s cubic-bezier(0.22, 1.28, 0.36, 1) 0.62s both;
+  }
+
+  @keyframes nib-draw-body {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes nib-slice {
+    from {
+      opacity: 0;
+      transform: translate(-8px, 8px);
+    }
+    to {
+      opacity: 1;
+      transform: translate(0, 0);
+    }
+  }
+
+  @keyframes nib-sheen-sweep {
+    0%, 14% {
+      stroke-dashoffset: 18;
+      opacity: 0;
+    }
+    28% {
+      opacity: 0.95;
+    }
+    46% {
+      stroke-dashoffset: 0;
+      opacity: 0.95;
+    }
+    60%, 100% {
+      stroke-dashoffset: -18;
+      opacity: 0;
+    }
+  }
+
+  @keyframes nib-key-in {
+    from {
+      opacity: 0;
+      transform: scale(0.3);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .nib-mark--animated .nib-mark__body {
+      stroke-dashoffset: 0;
+    }
+    .nib-mark--animated .nib-mark__sheen {
+      opacity: 0;
+    }
+  }
+</style>

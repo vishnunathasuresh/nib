@@ -1,0 +1,482 @@
+---
+import { getPrimaryDevice } from '../lib/devices';
+
+const primary = getPrimaryDevice();
+const isHs610 = primary.id === 'huion-hs610';
+
+const defaultBindings: Record<string, string> = {
+  'express.1': 'Ctrl + Z',
+  'express.2': 'Ctrl + Shift + Z',
+  'express.3': 'B',
+  'express.4': 'E',
+  'express.5': 'Space',
+  'express.6': 'Tab',
+  'express.7': '[',
+  'express.8': ']',
+  'express.9': 'Ctrl + S',
+  'express.10': 'Escape',
+  'express.11': 'Right click',
+  'express.12': 'Ctrl + D',
+};
+
+const padLeft = 186;
+const tabletW = primary.assets.tabletWidth;
+const tabletH = primary.assets.tabletHeight;
+const sceneW = tabletW + padLeft;
+const tabletLayerPct = ((tabletW / sceneW) * 100).toFixed(4);
+
+const half = Math.ceil(primary.controls.express.length / 2);
+const expressKeys = primary.controls.express.map((k, idx) => {
+  const calloutY =
+    primary.controls.express.length === 12
+      ? idx < 6
+        ? 34 + idx * 34
+        : 278 + (idx - 6) * 34
+      : idx < half
+        ? 34 + idx * Math.round(180 / Math.max(half, 1))
+        : 270 + (idx - half) * Math.round(180 / Math.max(primary.controls.express.length - half, 1));
+  return {
+    id: k.id,
+    mark: k.mark,
+    label: k.label,
+    x: k.x,
+    y: k.y,
+    calloutY,
+    def: defaultBindings[k.id] ?? `Key ${k.mark}`,
+  };
+});
+
+const ring = primary.ring;
+const ringModes = ring?.modes ?? [];
+const initialRing = ringModes[0];
+const initialKey = expressKeys[0];
+---
+
+<section class="section section--ground remap" id="remap">
+  <div class="container">
+    <div class="chapter-header" data-reveal>
+      <h2 class="chapter-heading">Make it yours.</h2>
+      <p class="chapter-lead">
+        Highlight any physical express key or ring mode on the {primary.name} and watch its software
+        binding respond in lockstep. Profiles swap automatically as focus moves between Krita,
+        Blender, and Inkscape.
+      </p>
+    </div>
+
+    <!-- Clean borderless editorial toolbar -->
+    <div class="remap__toolbar" data-reveal>
+      <div class="tab-rail" role="tablist" aria-label="Application profile">
+        <button type="button" class="tab-item" role="tab" aria-selected="true" data-profile="all">
+          <span>All apps</span>
+        </button>
+        <button type="button" class="tab-item" role="tab" aria-selected="false" data-profile="krita">
+          <img src="/images/apps/krita.webp" alt="" width="16" height="16" loading="lazy" />
+          <span>Krita</span>
+        </button>
+        <button type="button" class="tab-item" role="tab" aria-selected="false" data-profile="blender">
+          <img src="/images/apps/blender.webp" alt="" width="16" height="16" loading="lazy" />
+          <span>Blender</span>
+        </button>
+        <button type="button" class="tab-item" role="tab" aria-selected="false" data-profile="inkscape">
+          <img src="/images/apps/inkscape.webp" alt="" width="16" height="16" loading="lazy" />
+          <span>Inkscape</span>
+        </button>
+      </div>
+
+      {ringModes.length > 0 && (
+        <div class="pill-rail" role="group" aria-label="Touch ring mode">
+          {ringModes.map((mode, idx) => (
+            <button
+              type="button"
+              class="pill-btn"
+              aria-pressed={idx === 0 ? 'true' : 'false'}
+              data-ring-mode={mode.id}
+              data-ring-label={mode.label}
+              data-ring-pair={`Clockwise ${mode.normalLabel}, counterclockwise ${mode.reverseLabel}`}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+
+    <!-- Open studio split: Hardware directly on ground beside the real nib window -->
+    <div class="remap__stage" id="remap-stage">
+      <div class="remap__hardware">
+        <div class="remap__live-line">
+          <span class="remap__live-key" id="remap-readout-key">
+            {initialKey ? `Press key ${initialKey.mark}` : primary.name}
+          </span>
+          <span class="remap__live-sep" aria-hidden="true">—</span>
+          <span class="remap__live-val" id="remap-readout-val">{initialKey?.def ?? ''}</span>
+        </div>
+
+        <div
+          class="remap__canvas"
+          id="remap-canvas"
+          style={`aspect-ratio: ${sceneW} / ${tabletH}`}
+        >
+          <div class="remap__tablet-layer" style={`width: ${tabletLayerPct}%`}>
+            <picture>
+              {isHs610 && <source srcset="/images/tablet.avif" type="image/avif" />}
+              {isHs610 && <source srcset="/images/tablet.webp" type="image/webp" />}
+              <img
+                src={primary.tabletImageUrl}
+                alt={`${primary.name} express keys and touch ring interactive map`}
+                width={tabletW}
+                height={tabletH}
+                loading="lazy"
+                decoding="async"
+              />
+            </picture>
+          </div>
+
+          <svg
+            class="remap__svg"
+            viewBox={`0 0 ${sceneW} ${tabletH}`}
+            fill="none"
+            role="img"
+            aria-label={`Interactive ${primary.name} express key and touch ring mapping diagram`}
+          >
+            {expressKeys.map((k, idx) => {
+              const tx = k.x + padLeft;
+              const ty = k.y;
+              const elbowX = idx % 2 === 0 ? 174 : 186;
+              return (
+                <g
+                  class:list={['remap-node', { 'is-active': idx === 0 }]}
+                  data-control-id={k.id}
+                  data-key-mark={k.mark}
+                  data-key-label={k.label}
+                  tabindex="0"
+                  role="button"
+                  aria-label={`${k.label}: ${k.def}`}
+                >
+                  <polyline
+                    class="remap-node__line"
+                    points={`156,${k.calloutY} ${elbowX},${k.calloutY} ${tx},${ty}`}
+                  />
+                  <rect
+                    class="remap-node__pill"
+                    x="4"
+                    y={k.calloutY - 13}
+                    width="150"
+                    height="26"
+                    rx="5"
+                  />
+                  <text
+                    class="remap-node__text"
+                    x="146"
+                    y={k.calloutY + 4}
+                    text-anchor="end"
+                  >
+                    {k.def}
+                  </text>
+                  <circle class="remap-node__halo" cx={tx} cy={ty} r="13" />
+                  <circle class="remap-node__dot" cx={tx} cy={ty} r="7.5" />
+                  <circle class="remap-node__core" cx={tx} cy={ty} r="2.6" />
+                </g>
+              );
+            })}
+
+            {ring && initialRing && (
+              <g
+                class="remap-ring"
+                data-control-id="ring"
+                tabindex="0"
+                role="button"
+                aria-label={`Touch ring mode: ${initialRing.label}`}
+              >
+                <circle class="remap-ring__outer" cx={ring.centerX + padLeft} cy={ring.centerY} r="42" />
+                <circle class="remap-ring__inner" cx={ring.centerX + padLeft} cy={ring.centerY} r="14" />
+                <circle class="remap-ring__center" cx={ring.centerX + padLeft} cy={ring.centerY} r="3.5" />
+              </g>
+            )}
+          </svg>
+        </div>
+
+        {initialRing && (
+          <p class="remap__ring-caption">
+            <strong id="remap-ring-name">{initialRing.label}</strong>
+            <span class="remap__ring-sep" aria-hidden="true">·</span>
+            <span id="remap-ring-pair">
+              Clockwise {initialRing.normalLabel}, counterclockwise {initialRing.reverseLabel}
+            </span>
+          </p>
+        )}
+      </div>
+
+      <div class="remap__app">
+        <figure class="remap__app-figure">
+          <div class="remap__app-frame">
+            <picture>
+              <source srcset="/images/device-map.avif" type="image/avif" />
+              <img
+                src="/images/device-map.webp"
+                alt={`nib application showing the ${primary.name} Device map, borderless shortcut callouts, and per-app profiles`}
+                width="1440"
+                height="964"
+                loading="lazy"
+                decoding="async"
+              />
+            </picture>
+          </div>
+          <figcaption class="remap__app-caption">
+            The native nib interface — exact {primary.name} button pixel centers from the
+            manufacturer manual, paired touch-ring directions, and automatic focus switching via
+            Hyprland IPC, AppleScript, or Win32.
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .remap__toolbar {
+    margin-top: 48px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px 32px;
+  }
+
+  .remap__stage {
+    margin-top: 48px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.14fr) minmax(0, 0.86fr);
+    gap: clamp(32px, 4.5vw, 64px);
+    align-items: center;
+  }
+
+  .remap__hardware {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .remap__live-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 20px;
+    font-family: var(--font-display);
+  }
+
+  .remap__live-key {
+    font-size: 1.05rem;
+    font-weight: 500;
+    color: var(--ink-secondary);
+  }
+
+  .remap__live-sep {
+    color: var(--signal);
+  }
+
+  .remap__live-val {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
+  }
+
+  .remap__canvas {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 986 / 480;
+    user-select: none;
+  }
+
+  .remap__tablet-layer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 81.1359%;
+    height: 100%;
+    pointer-events: none;
+    filter: drop-shadow(0 28px 54px rgba(0, 0, 0, 0.72));
+  }
+
+  .remap__tablet-layer img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 10px;
+  }
+
+  .remap__svg {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+  }
+
+  .remap-node {
+    cursor: pointer;
+    outline: none;
+  }
+
+  .remap-node__line {
+    stroke: rgba(161, 156, 147, 0.3);
+    stroke-width: 1.1;
+    transition: stroke 180ms ease, stroke-width 180ms ease;
+  }
+
+  .remap-node__pill {
+    fill: transparent;
+    transition: fill 180ms ease;
+  }
+
+  .remap-node__text {
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 500;
+    fill: var(--ink-secondary);
+    transition: fill 180ms ease;
+  }
+
+  .remap-node__halo {
+    fill: rgba(216, 59, 56, 0);
+    transition: fill 220ms ease;
+  }
+
+  .remap-node__dot {
+    fill: rgba(12, 12, 11, 0.88);
+    stroke: rgba(237, 233, 223, 0.52);
+    stroke-width: 1.3;
+    transition: stroke 180ms ease, fill 180ms ease;
+  }
+
+  .remap-node__core {
+    fill: rgba(237, 233, 223, 0.68);
+    transition: fill 180ms ease;
+  }
+
+  .remap-node:hover .remap-node__line,
+  .remap-node:focus-visible .remap-node__line,
+  .remap-node.is-active .remap-node__line {
+    stroke: var(--signal-bright);
+    stroke-width: 1.8;
+  }
+
+  .remap-node:hover .remap-node__pill,
+  .remap-node:focus-visible .remap-node__pill,
+  .remap-node.is-active .remap-node__pill {
+    fill: rgba(216, 59, 56, 0.14);
+  }
+
+  .remap-node:hover .remap-node__text,
+  .remap-node:focus-visible .remap-node__text,
+  .remap-node.is-active .remap-node__text {
+    fill: var(--ink-primary);
+    font-weight: 600;
+  }
+
+  .remap-node.is-active .remap-node__halo {
+    fill: rgba(216, 59, 56, 0.24);
+  }
+
+  .remap-node:hover .remap-node__dot,
+  .remap-node:focus-visible .remap-node__dot,
+  .remap-node.is-active .remap-node__dot {
+    fill: var(--signal);
+    stroke: #FAF8F4;
+  }
+
+  .remap-node.is-active .remap-node__core {
+    fill: #FAF8F4;
+  }
+
+  .remap-ring {
+    cursor: pointer;
+    outline: none;
+  }
+
+  .remap-ring__outer {
+    stroke: rgba(237, 233, 223, 0.24);
+    stroke-width: 1.4;
+    stroke-dasharray: 5 4;
+    fill: transparent;
+    transition: stroke 200ms ease, stroke-width 200ms ease;
+  }
+
+  .remap-ring__inner {
+    stroke: rgba(237, 233, 223, 0.56);
+    stroke-width: 1.5;
+    fill: rgba(12, 12, 11, 0.72);
+    transition: stroke 200ms ease, fill 200ms ease;
+  }
+
+  .remap-ring__center {
+    fill: var(--ink-secondary);
+    transition: fill 200ms ease;
+  }
+
+  .remap-ring:hover .remap-ring__outer,
+  .remap-ring:focus-visible .remap-ring__outer,
+  .remap-ring.is-active .remap-ring__outer {
+    stroke: var(--signal-bright);
+    stroke-width: 2;
+  }
+
+  .remap-ring:hover .remap-ring__inner,
+  .remap-ring:focus-visible .remap-ring__inner,
+  .remap-ring.is-active .remap-ring__inner {
+    stroke: #FAF8F4;
+    fill: rgba(216, 59, 56, 0.28);
+  }
+
+  .remap-ring.is-active .remap-ring__center {
+    fill: #FAF8F4;
+  }
+
+  .remap__ring-caption {
+    margin-top: 20px;
+    font-size: 0.88rem;
+    color: var(--ink-secondary);
+  }
+
+  .remap__ring-caption strong {
+    color: var(--ink-primary);
+    font-weight: 600;
+  }
+
+  .remap__ring-sep {
+    margin-inline: 8px;
+    color: var(--signal);
+  }
+
+  .remap__app-figure {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .remap__app-frame {
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--paper);
+    box-shadow: 0 36px 76px rgba(0, 0, 0, 0.7);
+  }
+
+  .remap__app-frame img {
+    width: 100%;
+    height: auto;
+  }
+
+  .remap__app-caption {
+    font-size: 0.92rem;
+    line-height: 1.6;
+    color: var(--ink-secondary);
+    max-width: 48ch;
+  }
+
+  @media (max-width: 1020px) {
+    .remap__stage {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 44px;
+    }
+  }
+</style>

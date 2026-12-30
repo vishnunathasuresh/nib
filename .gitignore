@@ -6,3 +6,7 @@ plugin/obj/
 plugin/tests/bin/
 plugin/tests/obj/
 *.png.tmp
+site/node_modules/
+site/dist/
+site/.astro/
+site/public/images/devices/

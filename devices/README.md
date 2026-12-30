@@ -29,6 +29,7 @@ To keep parallel agent PRs free of merge conflicts, **only modify**:
 2. `devices/README.md` (append a single row to the table above)
 
 CI (`.github/workflows/validate.yml`) automatically validates every `devices/*/device.json` manifest, verifies referenced PNG assets exist inside the device directory with no path traversal, and runs the plugin regression tests.
+The Astro website (`site/`) also reads `devices/*/device.json` and syncs `devices/*/assets/*.png` automatically at build time — so merging a data-only device PR publishes the tablet to the website's Supported Devices showcase with zero edits to `site/`.
 
 ### PR Checklist
 

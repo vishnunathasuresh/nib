@@ -1,0 +1,546 @@
+---
+import { getPrimaryDevice } from '../lib/devices';
+
+const primary = getPrimaryDevice();
+const isHs610 = primary.id === 'huion-hs610';
+const penModel = primary.penModel ?? `${primary.brand} stylus`;
+const penW = primary.assets.penWidth ?? 108;
+const penH = primary.assets.penHeight ?? 405;
+const penOffsetX = primary.assets.penOffsetX ?? 20;
+const penButtons = primary.controls.pen;
+const upperBtn = penButtons[1] ?? penButtons[0];
+const lowerBtn = penButtons[0];
+---
+
+<section class="section section--ground pressure" id="pressure">
+  <div class="container">
+    <div class="chapter-header" data-reveal>
+      <h2 class="chapter-heading">Every stroke, intentional.</h2>
+      <p class="chapter-lead">
+        Shape how light touches and firm presses map to output with a live gamma curve — then test
+        the feel directly on the canvas and remap {penButtons.length === 2 ? 'both barrel buttons' : 'barrel buttons'} per app.
+      </p>
+    </div>
+
+    <!-- Unboxed open dark studio layout: curve + stroke stage beside floating stylus -->
+    <div class="pressure__stage" id="pressure-stage">
+      <div class="pressure__left">
+        <div class="pressure__readout-bar">
+          <div class="pressure__value-group">
+            <span class="pressure__gamma num">
+              <span id="pressure-gamma">1.15</span><span class="pressure__gamma-unit"> gamma</span>
+            </span>
+            <span class="pressure__mid num" id="pressure-mid">50% input → 45% output</span>
+          </div>
+
+          <div class="pressure__legend">
+            <span class="legend-item">
+              <span class="legend-swatch legend-swatch--signal" aria-hidden="true"></span>
+              Response
+            </span>
+            <span class="legend-item">
+              <span class="legend-swatch legend-swatch--linear" aria-hidden="true"></span>
+              Linear
+            </span>
+          </div>
+        </div>
+
+        <!-- Open architectural gamma plot — no nested dark box border -->
+        <svg
+          class="pressure__svg"
+          id="pressure-svg"
+          viewBox="0 0 560 272"
+          fill="none"
+          role="img"
+          aria-label="Interactive pen pressure gamma curve"
+        >
+          <defs>
+            <linearGradient id="curve-fill-grad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#D83B38" stop-opacity="0.22" />
+              <stop offset="100%" stop-color="#D83B38" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+
+          <!-- Clean proportional numeric ticks -->
+          <text x="36" y="20" text-anchor="end" fill="#6E6A62" font-family="Inter, sans-serif" font-size="11">100%</text>
+          <text x="36" y="131" text-anchor="end" fill="#6E6A62" font-family="Inter, sans-serif" font-size="11">50%</text>
+          <text x="36" y="241" text-anchor="end" fill="#6E6A62" font-family="Inter, sans-serif" font-size="11">0%</text>
+
+          <text x="46" y="262" fill="#6E6A62" font-family="Inter, sans-serif" font-size="11">Light</text>
+          <text x="296" y="262" text-anchor="middle" fill="#A19C93" font-family="Inter, sans-serif" font-size="12">Pen input force</text>
+          <text x="546" y="262" text-anchor="end" fill="#6E6A62" font-family="Inter, sans-serif" font-size="11">Heavy</text>
+
+          <!-- Hairline grid -->
+          <g stroke="rgba(237,233,223,0.065)" stroke-width="1">
+            <line x1="46" y1="16" x2="546" y2="16" />
+            <line x1="46" y1="71.5" x2="546" y2="71.5" />
+            <line x1="46" y1="127" x2="546" y2="127" />
+            <line x1="46" y1="182.5" x2="546" y2="182.5" />
+            <line x1="171" y1="16" x2="171" y2="238" />
+            <line x1="296" y1="16" x2="296" y2="238" />
+            <line x1="421" y1="16" x2="421" y2="238" />
+            <line x1="546" y1="16" x2="546" y2="238" />
+          </g>
+
+          <!-- Crisp axes -->
+          <path d="M46 16V238H546" stroke="rgba(237,233,223,0.22)" stroke-width="1.2" />
+
+          <!-- Smooth crimson gradient under curve -->
+          <path id="pressure-area" d="" fill="url(#curve-fill-grad)" />
+
+          <!-- Linear diagonal reference -->
+          <line
+            x1="46"
+            y1="238"
+            x2="546"
+            y2="16"
+            stroke="rgba(161, 156, 147, 0.28)"
+            stroke-width="1.15"
+            stroke-dasharray="5 6"
+          />
+
+          <!-- Midpoint crosshairs -->
+          <line id="pressure-guide-h" x1="46" y1="138" x2="296" y2="138" stroke="rgba(216, 59, 56, 0.3)" stroke-width="1" />
+          <line id="pressure-guide-v" x1="296" y1="138" x2="296" y2="238" stroke="rgba(216, 59, 56, 0.3)" stroke-width="1" />
+
+          <!-- Active curve -->
+          <path
+            id="pressure-path"
+            d=""
+            stroke="#D83B38"
+            stroke-width="3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+
+          <!-- Interactive draggable midpoint handle -->
+          <g
+            id="pressure-handle"
+            style="cursor: ns-resize"
+            tabindex="0"
+            role="slider"
+            aria-label="Pressure gamma midpoint"
+            aria-valuemin="0.25"
+            aria-valuemax="3.2"
+            aria-valuenow="1.15"
+          >
+            <circle id="pressure-handle-halo" cx="296" cy="138" r="16" fill="rgba(216,59,56,0.16)" />
+            <circle id="pressure-handle-outer" cx="296" cy="138" r="7" fill="#D83B38" stroke="#FAF8F4" stroke-width="2.2" />
+          </g>
+        </svg>
+
+        <!-- Clean slider & borderless feel presets -->
+        <div class="pressure__controls">
+          <div class="slider-row">
+            <span class="slider-end">Softer</span>
+            <input
+              type="range"
+              id="pressure-slider"
+              class="gamma-slider"
+              min="0.25"
+              max="3.20"
+              step="0.05"
+              value="1.15"
+              aria-label="Pressure curve gamma"
+            />
+            <span class="slider-end">Firmer</span>
+          </div>
+
+          <div class="preset-row">
+            <div class="pill-rail" role="group" aria-label="Pressure feel presets">
+              <button type="button" class="pill-btn pill-btn--signal" aria-pressed="false" data-gamma="0.60">Soft</button>
+              <button type="button" class="pill-btn pill-btn--signal" aria-pressed="false" data-gamma="1.00">Linear</button>
+              <button type="button" class="pill-btn pill-btn--signal" aria-pressed="false" data-gamma="1.50">Firm</button>
+              <button type="button" class="pill-btn pill-btn--signal" aria-pressed="false" data-gamma="2.20">Heavy</button>
+            </div>
+            <button type="button" class="quiet-action" id="pressure-reset">Reset to linear</button>
+          </div>
+        </div>
+
+        <!-- Open borderless calligraphic stroke preview & interactive draw surface -->
+        <div class="stroke-preview">
+          <div class="stroke-preview__hdr">
+            <span class="stroke-preview__hint" id="stroke-hint">Draw directly below to feel the curve</span>
+            <button type="button" class="quiet-action" id="stroke-clear">Clear</button>
+          </div>
+          <canvas
+            id="stroke-canvas"
+            class="stroke-canvas"
+            width="1040"
+            height="220"
+            aria-label="Interactive pressure stroke preview canvas"
+          ></canvas>
+        </div>
+      </div>
+
+      <!-- Right: Studio-lit floating stylus — completely unboxed -->
+      <div class="pressure__right">
+        <div class="stylus-figure" style={`aspect-ratio: 280 / ${penH}`}>
+          <div class="stylus-figure__light" aria-hidden="true"></div>
+          <picture class="stylus-figure__pic">
+            {isHs610 && <source srcset="/images/pen.avif" type="image/avif" />}
+            {isHs610 && <source srcset="/images/pen.webp" type="image/webp" />}
+            <img
+              src={primary.penImageUrl ?? '/images/pen.webp'}
+              alt={`${primary.brand} ${penModel} stylus with ${penButtons.length} programmable barrel buttons`}
+              width={penW}
+              height={penH}
+              loading="lazy"
+              decoding="async"
+            />
+          </picture>
+
+          <svg class="stylus-overlay" viewBox={`0 0 280 ${penH}`} fill="none" aria-hidden="true">
+            {upperBtn && (
+              <>
+                <line
+                  x1={penOffsetX + upperBtn.x}
+                  y1={upperBtn.y}
+                  x2="146"
+                  y2={upperBtn.y - 23}
+                  stroke="#D83B38"
+                  stroke-width="1.4"
+                />
+                <circle
+                  cx={penOffsetX + upperBtn.x}
+                  cy={upperBtn.y}
+                  r="6.5"
+                  fill="#080807"
+                  stroke="#D83B38"
+                  stroke-width="1.8"
+                />
+                <circle cx={penOffsetX + upperBtn.x} cy={upperBtn.y} r="2.2" fill="#FAF8F4" />
+              </>
+            )}
+
+            {lowerBtn && lowerBtn !== upperBtn && (
+              <>
+                <line
+                  x1={penOffsetX + lowerBtn.x}
+                  y1={lowerBtn.y}
+                  x2="146"
+                  y2={lowerBtn.y + 22}
+                  stroke="rgba(237,233,223,0.42)"
+                  stroke-width="1.3"
+                />
+                <circle
+                  cx={penOffsetX + lowerBtn.x}
+                  cy={lowerBtn.y}
+                  r="6.5"
+                  fill="#080807"
+                  stroke="#EDE9DF"
+                  stroke-width="1.6"
+                />
+                <circle cx={penOffsetX + lowerBtn.x} cy={lowerBtn.y} r="2.2" fill="#FAF8F4" />
+              </>
+            )}
+          </svg>
+
+          <div class="stylus-callouts">
+            <div class="stylus-callout stylus-callout--top">
+              <span class="stylus-callout__name">Upper button</span>
+              <span class="stylus-callout__val">Eraser <span class="code-inline">E</span></span>
+            </div>
+            <div class="stylus-callout stylus-callout--bot">
+              <span class="stylus-callout__name">Lower button</span>
+              <span class="stylus-callout__val">Right click</span>
+            </div>
+          </div>
+        </div>
+
+        <p class="stylus-caption">
+          {penModel} stylus for {primary.name}. {penButtons.length === 2 ? 'Both barrel buttons' : 'Barrel buttons'}, pen pressure gamma, and relative mouse
+          mode save per application profile.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .pressure__stage {
+    margin-top: clamp(48px, 6vw, 76px);
+    display: grid;
+    grid-template-columns: minmax(0, 1.38fr) minmax(0, 0.68fr);
+    gap: clamp(40px, 5.5vw, 84px);
+    align-items: center;
+  }
+
+  .pressure__readout-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px 24px;
+    margin-bottom: 20px;
+  }
+
+  .pressure__value-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 14px;
+  }
+
+  .pressure__gamma {
+    font-family: var(--font-display);
+    font-size: clamp(1.85rem, 3vw, 2.5rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    color: var(--ink-primary);
+  }
+
+  .pressure__gamma-unit {
+    font-size: 0.56em;
+    font-weight: 500;
+    color: var(--signal-bright);
+    letter-spacing: -0.01em;
+  }
+
+  .pressure__mid {
+    font-size: 0.94rem;
+    color: var(--ink-secondary);
+  }
+
+  .pressure__legend {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 0.84rem;
+    color: var(--ink-muted);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .legend-swatch {
+    width: 14px;
+    height: 2.5px;
+    border-radius: 2px;
+  }
+
+  .legend-swatch--signal {
+    background: var(--signal);
+  }
+
+  .legend-swatch--linear {
+    background: rgba(161, 156, 147, 0.42);
+  }
+
+  .pressure__svg {
+    width: 100%;
+    height: auto;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .pressure__controls {
+    margin-top: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .slider-end {
+    font-size: 0.82rem;
+    color: var(--ink-muted);
+    white-space: nowrap;
+  }
+
+  .gamma-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(237, 233, 223, 0.16);
+    outline: none;
+  }
+
+  .gamma-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--paper);
+    border: 2.5px solid var(--signal);
+    cursor: pointer;
+    transition: transform 120ms ease;
+  }
+
+  .gamma-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.16);
+  }
+
+  .gamma-slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--paper);
+    border: 2.5px solid var(--signal);
+    cursor: pointer;
+  }
+
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .quiet-action {
+    font-size: 0.84rem;
+    color: var(--ink-muted);
+    transition: color 160ms ease;
+  }
+
+  .quiet-action:hover {
+    color: var(--ink-primary);
+  }
+
+  .stroke-preview {
+    margin-top: 28px;
+    padding-top: 22px;
+    border-top: 1px solid var(--line-subtle);
+  }
+
+  .stroke-preview__hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 6px;
+  }
+
+  .stroke-preview__hint {
+    font-size: 0.84rem;
+    color: var(--ink-muted);
+  }
+
+  .stroke-canvas {
+    width: 100%;
+    height: 112px;
+    display: block;
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  /* Right Stylus Column — pure studio sculpture */
+  .pressure__right {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .stylus-figure {
+    position: relative;
+    width: 100%;
+    max-width: 280px;
+    aspect-ratio: 280 / 405;
+  }
+
+  .stylus-figure__light {
+    position: absolute;
+    left: 16px;
+    top: 8%;
+    width: 116px;
+    height: 82%;
+    background: radial-gradient(
+      ellipse 60% 50% at 50% 50%,
+      rgba(237, 233, 223, 0.08) 0%,
+      transparent 74%
+    );
+    pointer-events: none;
+  }
+
+  .stylus-figure__pic {
+    position: absolute;
+    left: 20px;
+    top: 0;
+    width: 38.57%;
+    height: 100%;
+    filter: drop-shadow(0 28px 42px rgba(0, 0, 0, 0.85));
+  }
+
+  .stylus-figure__pic img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .stylus-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .stylus-callouts {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 48%;
+    pointer-events: none;
+  }
+
+  .stylus-callout {
+    position: absolute;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .stylus-callout--top {
+    top: 52%;
+  }
+
+  .stylus-callout--bot {
+    top: 72%;
+  }
+
+  .stylus-callout__name {
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+  }
+
+  .stylus-callout__val {
+    font-family: var(--font-display);
+    font-size: 0.98rem;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+
+  .stylus-caption {
+    margin-top: 28px;
+    font-size: 0.9rem;
+    line-height: 1.58;
+    color: var(--ink-secondary);
+    text-align: center;
+    max-width: 32ch;
+  }
+
+  @media (max-width: 960px) {
+    .pressure__stage {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .stylus-figure {
+      max-width: 248px;
+    }
+  }
+</style>

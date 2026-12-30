@@ -1,0 +1,26 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Nav from '../components/Nav.astro';
+import Hero from '../components/Hero.astro';
+import MakeItYours from '../components/MakeItYours.astro';
+import Territory from '../components/Territory.astro';
+import Pressure from '../components/Pressure.astro';
+import Capabilities from '../components/Capabilities.astro';
+import Engineering from '../components/Engineering.astro';
+---
+
+<Layout>
+  <Nav />
+  <main>
+    <Hero />
+    <MakeItYours />
+    <Territory />
+    <Pressure />
+    <Capabilities />
+    <Engineering />
+  </main>
+
+  <script>
+    import '../scripts/main.ts';
+  </script>
+</Layout>

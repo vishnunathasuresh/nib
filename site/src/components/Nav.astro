@@ -1,0 +1,135 @@
+---
+import NibMark from './NibMark.astro';
+---
+
+<header class="site-nav" id="site-nav">
+  <div class="site-nav__inner container">
+    <a href="#top" class="site-nav__brand" aria-label="nib home">
+      <NibMark width={28} height={21} strokeColor="#EDE9DF" />
+      <span class="site-nav__wordmark">nib<span class="site-nav__dot">.</span></span>
+    </a>
+
+    <nav class="site-nav__links" aria-label="Primary">
+      <a href="#remap">Remap</a>
+      <a href="#territory">Area</a>
+      <a href="#pressure">Pressure</a>
+      <a href="#support">Devices</a>
+      <a href="#install">Install</a>
+    </nav>
+
+    <div class="site-nav__actions">
+      <a
+        href="https://github.com/vishnunathasuresh/nib"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="site-nav__gh"
+        aria-label="nib on GitHub"
+        title="GitHub repository"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path
+            d="M12 1.27a11 11 0 0 0-3.48 21.46c.55.09.73-.24.73-.53v-1.85c-3.03.66-3.67-1.45-3.67-1.45-.5-1.26-1.21-1.6-1.21-1.6-.99-.68.07-.66.07-.66 1.09.08 1.67 1.12 1.67 1.12.97 1.66 2.54 1.18 3.16.9.1-.7.38-1.18.69-1.45-2.42-.27-4.96-1.21-4.96-5.38 0-1.19.42-2.16 1.12-2.92-.11-.28-.49-1.39.11-2.89 0 0 .92-.29 3 1.12a10.4 10.4 0 0 1 5.46 0c2.08-1.41 3-1.12 3-1.12.6 1.5.22 2.61.11 2.89.7.76 1.12 1.73 1.12 2.92 0 4.18-2.55 5.1-4.98 5.37.39.34.74 1.01.74 2.04v3.02c0 .29.19.63.74.53A11 11 0 0 0 12 1.27Z"
+          />
+        </svg>
+      </a>
+      <a href="#install" class="btn btn--primary btn--sm">Install</a>
+    </div>
+  </div>
+</header>
+
+<style>
+  .site-nav {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 60;
+    height: 60px;
+    border-bottom: 1px solid transparent;
+    transition:
+      background-color 280ms var(--ease-out-expo),
+      border-color 280ms var(--ease-out-expo),
+      backdrop-filter 280ms var(--ease-out-expo);
+  }
+
+  .site-nav.is-scrolled {
+    background: rgba(10, 10, 9, 0.8);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border-bottom-color: var(--line-subtle);
+  }
+
+  .site-nav__inner {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+  }
+
+  .site-nav__brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .site-nav__wordmark {
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--ink-primary);
+    line-height: 1;
+  }
+
+  .site-nav__dot {
+    color: var(--signal);
+  }
+
+  .site-nav__links {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+  }
+
+  .site-nav__links a {
+    font-size: 0.86rem;
+    font-weight: 500;
+    color: var(--ink-secondary);
+    transition: color 180ms ease;
+  }
+
+  .site-nav__links a:hover {
+    color: var(--ink-primary);
+  }
+
+  .site-nav__actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .site-nav__gh {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    color: var(--ink-secondary);
+    transition:
+      color 180ms ease,
+      background-color 180ms ease;
+  }
+
+  .site-nav__gh:hover {
+    color: var(--ink-primary);
+    background: rgba(237, 233, 223, 0.08);
+  }
+
+  @media (max-width: 780px) {
+    .site-nav__links {
+      display: none;
+    }
+  }
+</style>

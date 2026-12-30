@@ -1,0 +1,282 @@
+---
+import { getPrimaryDevice } from '../lib/devices';
+
+const primary = getPrimaryDevice();
+const isHs610 = primary.id === 'huion-hs610';
+
+const tabScale = 432 / primary.assets.tabletWidth;
+const tabX = 204;
+const tabY = 312;
+const tabW = primary.assets.tabletWidth * tabScale;
+const tabH = primary.assets.tabletHeight * tabScale;
+
+const rawBounds = primary.softZoneBounds ?? {
+  x: primary.assets.tabletWidth * 0.18,
+  y: primary.assets.tabletHeight * 0.12,
+  width: primary.assets.tabletWidth * 0.72,
+  height: primary.assets.tabletHeight * 0.76,
+};
+
+const fullX = Number((tabX + rawBounds.x * tabScale).toFixed(1));
+const fullY = Number((tabY + rawBounds.y * tabScale).toFixed(1));
+const fullW = Number((rawBounds.width * tabScale).toFixed(1));
+const fullH = Number((rawBounds.height * tabScale).toFixed(1));
+
+const physW = isHs610 ? 254.0 : 254.0;
+const physH = isHs610 ? 158.8 : Number(((254.0 * rawBounds.height) / rawBounds.width).toFixed(1));
+const dimLabel = `${physW.toFixed(1)} × ${physH.toFixed(1)} mm`;
+const midX = Number((fullX + fullW * 0.5).toFixed(2));
+const midY = Number((fullY + fullH * 0.5).toFixed(2));
+---
+
+<section class="section section--void territory" id="territory">
+  <div class="container">
+    <div class="chapter-header chapter-header--centered" data-reveal>
+      <h2 class="chapter-heading">Your tablet. Your territory.</h2>
+      <p class="chapter-lead">
+        Project your display straight onto the {primary.name} drawing surface. Lock aspect ratio,
+        trim your reach to 50%, rotate in 90° steps, or switch to mouse tracking.
+      </p>
+    </div>
+
+    <!-- Seamless open dark studio stage — zero outer card border -->
+    <div class="territory__stage" id="territory-stage">
+      <div class="territory__visualizer">
+        <svg
+          class="territory__svg"
+          id="territory-svg"
+          viewBox="0 0 840 596"
+          fill="none"
+          role="img"
+          aria-label={`Interactive ${primary.name} to monitor active area projection`}
+          data-full-x={fullX}
+          data-full-y={fullY}
+          data-full-w={fullW}
+          data-full-h={fullH}
+          data-phys-w={physW}
+          data-phys-h={physH}
+        >
+          <defs>
+            <pattern id="screen-grid" width="30" height="30" patternUnits="userSpaceOnUse">
+              <path d="M 30 0 L 0 0 0 30" fill="none" stroke="rgba(237,233,223,0.035)" stroke-width="1" />
+            </pattern>
+            <clipPath id="monitor-clip">
+              <rect x="200" y="16" width="440" height="247.5" rx="9" />
+            </clipPath>
+          </defs>
+
+          <!-- Top Plane: Studio Display -->
+          <g class="monitor-group">
+            <rect
+              x="196"
+              y="12"
+              width="448"
+              height="255.5"
+              rx="12"
+              fill="#090908"
+              stroke="rgba(237,233,223,0.14)"
+              stroke-width="1.2"
+            />
+
+            <g clip-path="url(#monitor-clip)">
+              <rect x="200" y="16" width="440" height="247.5" fill="#0F0F0E" />
+              <rect x="200" y="16" width="440" height="247.5" fill="url(#screen-grid)" />
+              <rect x="200" y="16" width="440" height="16" fill="#151513" />
+              <circle cx="212" cy="24" r="2.2" fill="#D83B38" />
+
+              <!-- Minimal quiet dark studio workspace silhouette -->
+              <rect x="214" y="44" width="48" height="206" rx="4" fill="#141412" />
+              <rect x="274" y="44" width="286" height="206" rx="4" fill="#121210" stroke="rgba(237,233,223,0.06)" />
+              <rect x="572" y="44" width="54" height="206" rx="4" fill="#141412" />
+
+              <path
+                d="M312 204 C350 110, 420 92, 466 146 C496 180, 526 148, 542 112"
+                stroke="rgba(237,233,223,0.18)"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </g>
+
+            <!-- Active Display Mapped Perimeter -->
+            <rect
+              id="monitor-active-border"
+              x="200"
+              y="16"
+              width="440"
+              height="247.5"
+              rx="9"
+              stroke="#D83B38"
+              stroke-width="1.6"
+              fill="rgba(216, 59, 56, 0.025)"
+            />
+
+            <!-- Live Projected Cursor Crosshair -->
+            <g id="monitor-cursor" opacity="0">
+              <line id="mc-h" x1="200" y1="140" x2="640" y2="140" stroke="rgba(216,59,56,0.28)" stroke-width="1" />
+              <line id="mc-v" x1="420" y1="16" x2="420" y2="263.5" stroke="rgba(216,59,56,0.28)" stroke-width="1" />
+              <circle id="mc-ring" cx="420" cy="140" r="9" stroke="#D83B38" stroke-width="1.5" fill="rgba(216,59,56,0.14)" />
+              <circle id="mc-dot" cx="420" cy="140" r="3" fill="#FAF8F4" />
+            </g>
+          </g>
+
+          <!-- Diagonal Projection Beams -->
+          <g id="projection-guides">
+            <line id="proj-left" x1="201" y1="263.5" x2={fullX} y2={fullY} stroke="rgba(161,156,147,0.48)" stroke-width="1.1" />
+            <line id="proj-right" x1="639" y1="263.5" x2={(fullX + fullW).toFixed(1)} y2={fullY} stroke="rgba(161,156,147,0.48)" stroke-width="1.1" />
+          </g>
+
+          <!-- Clean proportional center dimension readout -->
+          <text
+            id="area-readout-svg"
+            x="420"
+            y="296"
+            text-anchor="middle"
+            fill="#EDE9DF"
+            font-family="Space Grotesk, sans-serif"
+            font-size="14"
+            font-weight="500"
+          >
+            {dimLabel} · 0°
+          </text>
+
+          <!-- Bottom Plane: Primary device -->
+          <image
+            href={primary.tabletImageUrl}
+            x={tabX}
+            y={tabY}
+            width={tabW.toFixed(1)}
+            height={tabH.toFixed(1)}
+            preserveAspectRatio="xMidYMid meet"
+          />
+
+          <rect
+            id="tablet-full-bounds"
+            x={fullX}
+            y={fullY}
+            width={fullW}
+            height={fullH}
+            stroke="rgba(252,251,248,0.2)"
+            stroke-width="1"
+            stroke-dasharray="4 4"
+            fill="none"
+          />
+
+          <!-- Draggable Active Working Area -->
+          <g id="active-area-group" class="area-draggable" style="cursor: grab">
+            <rect
+              id="active-area-fill"
+              x={fullX}
+              y={fullY}
+              width={fullW}
+              height={fullH}
+              fill="rgba(216, 59, 56, 0.14)"
+              stroke="#D83B38"
+              stroke-width="1.8"
+            />
+            <rect id="h-tl" x={(fullX - 3).toFixed(1)} y={(fullY - 3).toFixed(1)} width="6" height="6" fill="#000000" stroke="#D83B38" stroke-width="1.4" />
+            <rect id="h-tr" x={(fullX + fullW - 3).toFixed(1)} y={(fullY - 3).toFixed(1)} width="6" height="6" fill="#000000" stroke="#D83B38" stroke-width="1.4" />
+            <rect id="h-bl" x={(fullX - 3).toFixed(1)} y={(fullY + fullH - 3).toFixed(1)} width="6" height="6" fill="#000000" stroke="#D83B38" stroke-width="1.4" />
+            <rect id="h-br" x={(fullX + fullW - 3).toFixed(1)} y={(fullY + fullH - 3).toFixed(1)} width="6" height="6" fill="#000000" stroke="#D83B38" stroke-width="1.4" />
+
+            <polygon id="area-notch" points={`${midX},${fullY - 1} ${midX - 5},${fullY + 5} ${midX + 5},${fullY + 5}`} fill="#D83B38" />
+            <circle id="tablet-cursor" cx={midX} cy={midY} r="4" fill="#FAF8F4" stroke="#D83B38" stroke-width="2" opacity="0" />
+          </g>
+        </svg>
+      </div>
+
+      <!-- Quiet horizontal Apple-style control bar — no uppercase micro-labels or nested boxes -->
+      <div class="territory__controls">
+        <div class="pill-rail" role="group" aria-label="Working area preset">
+          <button type="button" class="pill-btn pill-btn--signal" aria-pressed="true" data-area-preset="full">Full Area</button>
+          <button type="button" class="pill-btn pill-btn--signal" aria-pressed="false" data-area-preset="ratio">Screen Ratio</button>
+          <button type="button" class="pill-btn pill-btn--signal" aria-pressed="false" data-area-preset="75">75%</button>
+          <button type="button" class="pill-btn pill-btn--signal" aria-pressed="false" data-area-preset="50">50%</button>
+        </div>
+
+        <span class="territory__divider" aria-hidden="true"></span>
+
+        <div class="pill-rail" role="group" aria-label="Tablet rotation">
+          <button type="button" class="pill-btn" aria-pressed="true" data-area-rot="0">0°</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-area-rot="90">90°</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-area-rot="180">180°</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-area-rot="270">270°</button>
+        </div>
+
+        <span class="territory__divider" aria-hidden="true"></span>
+
+        <div class="pill-rail" role="group" aria-label="Tracking mode">
+          <button type="button" class="pill-btn" aria-pressed="true" data-area-mode="absolute">Absolute</button>
+          <button type="button" class="pill-btn" aria-pressed="false" data-area-mode="mouse">Mouse</button>
+        </div>
+      </div>
+
+      <p class="territory__caption">
+        <strong id="territory-mm" class="num">{dimLabel}</strong>
+        <span aria-hidden="true"> · </span>
+        <span id="territory-speed" class="num">1.00× reach</span>
+        <span aria-hidden="true"> — </span>
+        <span>Hover the red surface to project 1:1 onto the display, or drag to reposition when cropped.</span>
+      </p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .territory__stage {
+    margin-top: clamp(44px, 6vw, 72px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .territory__visualizer {
+    width: 100%;
+    max-width: 840px;
+  }
+
+  .territory__svg {
+    width: 100%;
+    height: auto;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .area-draggable:active {
+    cursor: grabbing !important;
+  }
+
+  .territory__controls {
+    margin-top: 28px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 14px 20px;
+  }
+
+  .territory__divider {
+    width: 1px;
+    height: 22px;
+    background: var(--line-default);
+  }
+
+  .territory__caption {
+    margin-top: 22px;
+    text-align: center;
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: var(--ink-muted);
+    max-width: 62ch;
+  }
+
+  .territory__caption strong {
+    color: var(--ink-primary);
+    font-weight: 600;
+  }
+
+  @media (max-width: 780px) {
+    .territory__divider {
+      display: none;
+    }
+  }
+</style>

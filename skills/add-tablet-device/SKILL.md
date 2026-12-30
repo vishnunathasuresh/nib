@@ -1,6 +1,6 @@
 ---
 name: add-tablet-device
-description: Add support for a new drawing tablet to Tablet Controls by creating a validated devices/<slug>/device.json manifest and PNG assets, visually verifying the Blood native UI render, and opening a Pull Request. Use when a user's tablet is not yet in devices/.
+description: Add support for a new drawing tablet to nib by creating a validated devices/<slug>/device.json manifest and PNG assets, visually verifying the Blood native UI render, and opening a Pull Request. Use when a user's tablet is not yet in devices/.
 ---
 
 # Add a New Drawing Tablet (PR Workflow)
@@ -65,6 +65,11 @@ Create `devices/<slug>/assets/`:
 
 Convert WebP/JPEG assets to PNG and trim/remove solid backgrounds if needed (`magick input.webp -fuzz 8% -transparent white -trim +repage devices/<slug>/assets/tablet.png`), then record their exact pixel dimensions (`file devices/<slug>/assets/*.png`).
 
+### UI Icons & App Logos Convention (for any UI / asset work)
+
+- **UI icons (`app/assets/icons/`):** Always source official **Coolicons** (`ci:*` from `krystonschwarze/coolicons` / `api.iconify.design/ci`) — rounded `2px` stroke (`stroke-linecap="round" stroke-linejoin="round"`) rendered as **dualtone** (`18–22%` inner body tint matching stroke color) in the **nib** brand palette (`#D83B38` Signal Red primary, `#77746F` Graphite muted, `#131313` Carbon Ink, `#FFFFFF` on red buttons) at `48×48` (`@2x`) RGBA PNG. **Do not generate custom random icons or mix other icon libraries**, and avoid vague blank shapes (e.g. use `ci:bar-left` for tablet map, `ci:devices` for connected tablet, `ci:filter` for OTD filter, `ci:command` for soft keys, `ci:edit-pencil-01` for pen, `ci:monitor` for working area, `ci:puzzle` for plugins, `ci:layers` for all apps, `ci:window` for app profiles).
+- **App profile icons (`app/assets/apps/`):** Use crisp official app logos (transparent PNG) rather than generic placeholders.
+
 ## 6. Measure control coordinates & write `device.json`
 
 Create `devices/<slug>/device.json` following [`devices/device.schema.json`](../../devices/device.schema.json) and using [`devices/huion-hs610/device.json`](../../devices/huion-hs610/device.json) as a reference:
@@ -97,7 +102,7 @@ Open `/tmp/<slug>-tablet.png` and `/tmp/<slug>-pen.png` to verify alignment. Adj
 
 ## 8. Update docs & open a Pull Request
 
-1. Add a row for the new tablet in [`devices/README.md`](../../devices/README.md).
+1. Add a row for the new tablet in [`devices/README.md`](../../devices/README.md). No edits to `site/` are needed — the Astro website automatically loads `devices/*/device.json` and syncs `devices/*/assets/` at build time, publishing the tablet to the Supported Devices showcase once merged.
 2. Create a clean feature branch and commit ONLY the new device files and docs:
    ```sh
    git checkout -b device/<slug>
