@@ -1,0 +1,540 @@
+namespace tablet_controls
+
+priv fn pow_approx(x: f64, gamma: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    std.f64.pow(x, gamma)
+}
+
+priv fn fmt_gamma(v: f64) -> str {
+    let scaled = (v * 100.0 + 0.5).to_i64()
+    let whole = scaled / 100
+    let frac = scaled - whole * 100
+    if frac < 10 { "$whole.0$frac γ" } else { "$whole.$frac γ" }
+}
+
+priv fn fmt_pct(v: f64) -> str {
+    let scaled = (v * 10.0 + 0.5).to_i64()
+    let whole = scaled / 10
+    let frac = scaled - whole * 10
+    if frac == 0 { "$whole%" } else { "$whole.$frac%" }
+}
+
+pub fn draw_group_control(s: AppState, group: ControlGroup, mut v: ui.View<Msg>) {
+    let lbl = group_label(group)
+    let eff = effective_group(s.draft, s.active_profile, group)
+    let own = own_group(s.draft, s.active_profile, group)
+    let lbl_st = v.style(style_text(c_fg(), font_small_semi()))
+
+    v.row("grp_$lbl", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+        v.text("l", lbl, lbl_st)
+        if s.active_profile is .None {
+            draw_switch(mut v, "sw", eff, Msg.ToggleGroup { group })
+        } else {
+            let state_text = match own {
+                .None => if eff { "Inherit (on)" } else { "Inherit (off)" }
+                .Some(true) => "On"
+                .Some(false) => "Off"
+            }
+            let pill_st = v.style(style_btn_outline(own is .Some(_)))
+            v.button_styled("cyc", state_text, pill_st, Msg.CycleGroupOverride { group })
+        }
+    }
+}
+
+priv fn style_pen_seg_track() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_muted()),
+        radius: 7.0,
+        pad: ui.Insets.all(3.0),
+    }
+}
+
+priv fn style_pen_seg_btn(active: bool) -> ui.Style {
+    let clear = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)
+    ui.Style {
+        bg: .Some(if active { c_surface() } else { clear }),
+        hover_bg: .Some(if active { c_surface() } else { ui.Color.srgb(225u8, 220u8, 210u8, 0.7) }),
+        color: .Some(if active { c_fg() } else { c_muted_fg() }),
+        hover_color: .Some(c_fg()),
+        border: .Some(if active { c_border_strong() } else { clear }),
+        border_w: 1.0,
+        radius: 5.0,
+        pad: ui.Insets.xy(10.0, 4.0),
+        font: if active { font_small_semi() } else { font_small() },
+        animate: true,
+        inherit_hover: true,
+    }
+}
+
+priv fn fill_circle_p(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, ink: ui.Color) {
+    let segs: u64 = 16u64
+    let center = ui.canvas.Pt.new(cx, cy)
+    let tau: f64 = 6.283185307179586
+    for i in 0..segs {
+        let a0 = tau * i.to_f64() / segs.to_f64()
+        let a1 = tau * (i + 1u64).to_f64() / segs.to_f64()
+        let p0 = ui.canvas.Pt.new(cx + (std.f64.cos(a0) * r.to_f64()).to_f32(), cy + (std.f64.sin(a0) * r.to_f64()).to_f32())
+        let p1 = ui.canvas.Pt.new(cx + (std.f64.cos(a1) * r.to_f64()).to_f32(), cy + (std.f64.sin(a1) * r.to_f64()).to_f32())
+        c.tri_solid(center, p0, p1, ink, 0u32)
+    }
+}
+
+priv fn near_f64(a: f64, b: f64, eps: f64) -> bool {
+    let d = a - b
+    let ad = if d < 0.0 { -d } else { d }
+    ad <= eps
+}
+
+pub fn draw_pressure_editor(s: AppState, mut v: ui.View<Msg>) {
+    let gamma = effective_pressure_gamma(s.draft, s.active_profile)
+    let inherited = s.active_profile is .Some(_) && !has_own_pressure_gamma(s.draft, s.active_profile)
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+    let accent_st = v.style(style_text(c_primary(), font_num_semibold()))
+    let xs_st = v.style(style_text(c_muted_fg(), font_num_xs()))
+    let track_seg_st = v.style(style_pen_seg_track())
+
+    let mid_out = pow_approx(0.5, gamma)
+    let mid_out_pct = (mid_out * 100.0 + 0.5).to_i64()
+
+    v.col("pressure_editor", ui.Box { gap: 14.0 }) { mut v =>
+        v.row("p_hdr", ui.Box { w: .Fixed { pt: 556.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("p_key", ui.Box { w: .Hug, align: .Center, gap: 16.0 }) { mut v =>
+                v.row("k1", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                    v.rect("sw1", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 2.5 }, style: v.style(ui.Style { bg: .Some(c_primary()), radius: 1.0 }) })
+                    v.text("t1", "Response", muted_st)
+                }
+                v.row("k2", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                    v.rect("sw2", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 1.5 }, style: v.style(ui.Style { bg: .Some(c_linear_ref()) }) })
+                    v.text("t2", "Linear", muted_st)
+                }
+            }
+            v.row("p_metrics", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                v.text("mid_readout", "50% → $mid_out_pct%", v.style(style_text(c_muted_fg(), font_mono_xs())))
+                v.text("gamma_out", fmt_gamma(gamma), accent_st)
+            }
+        }
+
+        v.col("plot_wrap", ui.Box { gap: 6.0 }) { mut v =>
+            v.text("y_lbl", "Output pressure", v.style(style_text(c_muted_fg(), font_xs())))
+            v.row("plot_row", ui.Box { gap: 8.0, align: .Start }) { mut v =>
+                v.col("y_ticks", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 236.0 }, justify: .SpaceBetween, align: .End }) { mut v =>
+                    v.text("y100", "100%", xs_st)
+                    v.text("y50", "50%", xs_st)
+                    v.text("y0", "0%", xs_st)
+                }
+                v.canvas_static("curve_canvas", ui.Size { w: 514.0, h: 236.0 }) { mut c =>
+                    let cw: f32 = 514.0
+                    let ch: f32 = 236.0
+                    let grid_st = ui.canvas.StrokeStyle { width: 1.0, ink: c_grid_line() }
+                    let axis_st = ui.canvas.StrokeStyle { width: 1.25, ink: c_axis_line() }
+                    let ref_st = ui.canvas.StrokeStyle { width: 1.15, ink: c_linear_ref() }
+                    let act_st = ui.canvas.StrokeStyle { width: 2.5, ink: c_primary(), caps: ui.CAP_ROUND }
+                    let area_ink = ui.Color.srgb(216u8, 59u8, 56u8, 0.07)
+
+                    // Grid lines at 25%, 50%, 75%, 100%
+                    for step in 1..4u64 {
+                        let frac = step.to_f32() * 0.25
+                        c.line(ui.canvas.Pt.new(0.0, ch * frac), ui.canvas.Pt.new(cw, ch * frac), grid_st)
+                        c.line(ui.canvas.Pt.new(cw * frac, 0.0), ui.canvas.Pt.new(cw * frac, ch), grid_st)
+                    }
+                    c.line(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(cw, 0.0), grid_st)
+                    c.line(ui.canvas.Pt.new(cw, 0.0), ui.canvas.Pt.new(cw, ch), grid_st)
+
+                    // Axes
+                    c.line(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(0.0, ch), axis_st)
+                    c.line(ui.canvas.Pt.new(0.0, ch), ui.canvas.Pt.new(cw, ch), axis_st)
+
+                    // Subtle translucent area fill under the active pressure curve
+                    let segs: u64 = 48u64
+                    for i in 0..segs {
+                        let x0 = i.to_f32() / segs.to_f32()
+                        let x1 = (i + 1u64).to_f32() / segs.to_f32()
+                        let y0 = pow_approx(x0.to_f64(), gamma).to_f32()
+                        let y1 = pow_approx(x1.to_f64(), gamma).to_f32()
+                        let p0 = ui.canvas.Pt.new(cw * x0, ch * (1.0 - y0))
+                        let p1 = ui.canvas.Pt.new(cw * x1, ch * (1.0 - y1))
+                        let b0 = ui.canvas.Pt.new(cw * x0, ch)
+                        let b1 = ui.canvas.Pt.new(cw * x1, ch)
+                        c.tri_solid(p0, p1, b1, area_ink, 0u32)
+                        c.tri_solid(p0, b1, b0, area_ink, 0u32)
+                    }
+
+                    // Dashed linear reference diagonal (12 dashes)
+                    for d in 0..12u64 {
+                        let t0 = d.to_f32() / 12.0
+                        let t1 = (d.to_f32() + 0.55) / 12.0
+                        c.line(
+                            ui.canvas.Pt.new(cw * t0, ch * (1.0 - t0)),
+                            ui.canvas.Pt.new(cw * t1, ch * (1.0 - t1)),
+                            ref_st,
+                        )
+                    }
+
+                    // Active pressure curve (48 segments)
+                    for i in 0..segs {
+                        let x0 = i.to_f32() / segs.to_f32()
+                        let x1 = (i + 1u64).to_f32() / segs.to_f32()
+                        let y0 = pow_approx(x0.to_f64(), gamma).to_f32()
+                        let y1 = pow_approx(x1.to_f64(), gamma).to_f32()
+                        c.line(
+                            ui.canvas.Pt.new(cw * x0, ch * (1.0 - y0)),
+                            ui.canvas.Pt.new(cw * x1, ch * (1.0 - y1)),
+                            act_st,
+                        )
+                    }
+
+                    // Midpoint reference node at 50% input pressure
+                    let mx = cw * 0.5
+                    let my = ch * (1.0 - mid_out.to_f32())
+                    let guide_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(216u8, 59u8, 56u8, 0.28) }
+                    c.line(ui.canvas.Pt.new(0.0, my), ui.canvas.Pt.new(mx, my), guide_st)
+                    c.line(ui.canvas.Pt.new(mx, my), ui.canvas.Pt.new(mx, ch), guide_st)
+                    fill_circle_p(mut c, mx, my, 5.0, c_primary())
+                    fill_circle_p(mut c, mx, my, 2.6, c_surface())
+                }
+            }
+            v.row("x_axis_lbl", ui.Box { w: .Fixed { pt: 556.0 }, justify: .SpaceBetween, pad: ui.Insets { left: 42.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                v.text("x0", "0%", xs_st)
+                v.text("xc", "Pen pressure", v.style(style_text(c_muted_fg(), font_xs())))
+                v.text("x100", "100%", xs_st)
+            }
+        }
+
+        // Animated gamma slider with tactile thumb + Softer/Firmer labels
+        let norm = ((gamma - 0.25) / 3.75).to_f32()
+        let clamped_norm = if norm < 0.0 { 0.0 } else if norm > 1.0 { 1.0 } else { norm }
+        let track_w: f32 = 470.0
+        let fill_w = track_w * clamped_norm
+        let thumb_x = if fill_w < 7.0 { 0.0 } else if fill_w > track_w - 7.0 { track_w - 14.0 } else { fill_w - 7.0 }
+        v.col("g_controls", ui.Box { w: .Fixed { pt: 556.0 }, gap: 10.0 }) { mut v =>
+            v.col("g_slider_blk", ui.Box { gap: 4.0 }) { mut v =>
+                v.row("g_bar_wrap", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    v.button_styled("g_dec", "−", v.style(style_btn_outline(false)), Msg.SetGamma { gamma: if gamma - 0.05 < 0.25 { 0.25 } else { gamma - 0.05 } })
+                    v.stack("g_track_box", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 16.0 } }) { mut v =>
+                        v.row("g_track_bg_pos", ui.Box {
+                            w: .Fixed { pt: track_w },
+                            h: .Fixed { pt: 16.0 },
+                            align: .Center,
+                        }) { mut v =>
+                            v.stack("g_track", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(c_secondary()), radius: 2.0 }) }) { mut v =>
+                                v.rect("g_fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(c_primary()), radius: 2.0, animate: true }) })
+                            }
+                        }
+                        v.row("g_thumb_pos", ui.Box {
+                            w: .Fixed { pt: track_w },
+                            h: .Fixed { pt: 16.0 },
+                            align: .Center,
+                            pad: ui.Insets { left: thumb_x, top: 0.0, right: 0.0, bottom: 0.0, specified: true },
+                        }) { mut v =>
+                            v.rect("g_thumb", ui.Box {
+                                w: .Fixed { pt: 14.0 },
+                                h: .Fixed { pt: 14.0 },
+                                style: v.style(ui.Style {
+                                    bg: .Some(c_surface()),
+                                    border: .Some(c_primary()),
+                                    border_w: 2.0,
+                                    radius: 7.0,
+                                    shadow_blur: 6.0,
+                                    shadow_dy: 1.0,
+                                    shadow_alpha: 0.16,
+                                    animate: true,
+                                }),
+                            })
+                        }
+                    }
+                    v.button_styled("g_inc", "+", v.style(style_btn_outline(false)), Msg.SetGamma { gamma: if gamma + 0.05 > 4.0 { 4.0 } else { gamma + 0.05 } })
+                }
+                v.row("g_ends", ui.Box { justify: .SpaceBetween }) { mut v =>
+                    v.text("gl_s", "Softer", muted_st)
+                    v.text("gl_f", "Firmer", muted_st)
+                }
+            }
+
+            // Segmented feel presets + Reset/Override aligned cleanly on one row
+            v.row("g_presets_row", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                v.row("g_presets_seg", ui.Box { w: .Hug, gap: 2.0, style: track_seg_st }) { mut v =>
+                    v.button_styled("gp_soft", "Soft", v.style(style_pen_seg_btn(near_f64(gamma, 0.60, 0.03))), Msg.SetGamma { gamma: 0.60 })
+                    v.button_styled("gp_lin", "Linear", v.style(style_pen_seg_btn(near_f64(gamma, 1.00, 0.03))), Msg.SetGamma { gamma: 1.00 })
+                    v.button_styled("gp_firm", "Firm", v.style(style_pen_seg_btn(near_f64(gamma, 1.50, 0.03))), Msg.SetGamma { gamma: 1.50 })
+                    v.button_styled("gp_heavy", "Heavy", v.style(style_pen_seg_btn(near_f64(gamma, 2.20, 0.03))), Msg.SetGamma { gamma: 2.20 })
+                }
+                let reset_lbl = if inherited {
+                    "Override inherited"
+                } else if s.active_profile is .Some(_) {
+                    "Use All apps"
+                } else {
+                    "Reset to linear"
+                }
+                v.button_styled("p_reset", reset_lbl, v.style(style_btn_ghost(false)), Msg.ResetGamma)
+            }
+        }
+    }
+}
+
+pub fn draw_soft_zone_editor(s: AppState, mut v: ui.View<Msg>) {
+    let enabled = s.draft.global.has_soft_zones && s.draft.global.soft_zones.enabled
+    let height = if s.draft.global.has_soft_zones && s.draft.global.soft_zones.has_height_percent {
+        let h = s.draft.global.soft_zones.height_percent
+        if h < 1.0 { 1.0 } else if h > 20.0 { 20.0 } else { h }
+    } else {
+        6.0
+    }
+    let arm_btn = if s.draft.global.has_soft_zones && s.draft.global.soft_zones.has_arm_pen_button {
+        s.draft.global.soft_zones.arm_pen_button
+    } else {
+        1
+    }
+
+    let h2_st = v.style(style_text(c_fg(), font_h2()))
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+    let semi_st = v.style(style_text(c_fg(), font_small_semi()))
+    let num_semi_st = v.style(style_text(c_fg(), font_num_small_semi()))
+
+    v.col("soft_zone_editor", ui.Box { gap: 12.0 }) { mut v =>
+        v.row("sz_hdr", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("sz_t", "Pen zones", h2_st)
+            draw_switch(mut v, "sz_sw", enabled, Msg.ToggleSoftZones)
+        }
+        v.text("sz_hint", "Hold the armed pen button while hovering over the top strip to trigger these keys.", muted_st)
+        if enabled {
+            v.col("sz_opts", ui.Box { gap: 12.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: -2.0 }) }) { mut v =>
+                v.col("sz_h_grp", ui.Box { gap: 6.0 }) { mut v =>
+                    v.row("sz_h_hdr", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.text("sz_h_lbl", "Strip height", semi_st)
+                        v.text("sz_h_val", fmt_pct(height), num_semi_st)
+                    }
+                    v.row("sz_h_ctrl", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                        v.button_styled("sz_dec", "−", v.style(style_btn_outline(false)), Msg.SetSoftZoneHeight { height: if height - 0.5 < 1.0 { 1.0 } else { height - 0.5 } })
+                        v.button_styled("sz_4", "4%", v.style(style_btn_outline(height > 3.9 && height < 4.1)), Msg.SetSoftZoneHeight { height: 4.0 })
+                        v.button_styled("sz_6", "6%", v.style(style_btn_outline(height > 5.9 && height < 6.1)), Msg.SetSoftZoneHeight { height: 6.0 })
+                        v.button_styled("sz_10", "10%", v.style(style_btn_outline(height > 9.9 && height < 10.1)), Msg.SetSoftZoneHeight { height: 10.0 })
+                        v.button_styled("sz_inc", "+", v.style(style_btn_outline(false)), Msg.SetSoftZoneHeight { height: if height + 0.5 > 20.0 { 20.0 } else { height + 0.5 } })
+                    }
+                }
+                v.col("sz_arm_grp", ui.Box { gap: 6.0 }) { mut v =>
+                    v.text("sz_arm_lbl", "Arm with", muted_st)
+                    v.row("sz_arm_btns", ui.Box { gap: 6.0 }) { mut v =>
+                        v.button_styled("arm_1", "Pen button 1", v.style(style_btn_outline(arm_btn == 1)), Msg.SetSoftZoneArmButton { button: 1 })
+                        v.button_styled("arm_2", "Pen button 2", v.style(style_btn_outline(arm_btn == 2)), Msg.SetSoftZoneArmButton { button: 2 })
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_binding_modal(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
+    if !s.binding_editor.open { return }
+    let ed = s.binding_editor
+    let action = effective_binding(s.draft, device, s.active_profile, ed.control_id)
+    let inherited = is_binding_inherited(s.draft, s.active_profile, ed.control_id)
+    let group_on = effective_group(s.draft, s.active_profile, ed.group)
+
+    let overlay_st = v.style(style_backdrop())
+    let modal_st = v.style(style_modal())
+    let kbd_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        border: .Some(c_input_border()),
+        border_w: 1.0,
+        radius: 5.0,
+        pad: ui.Insets.xy(7.0, 3.0),
+    })
+
+    v.col("binding_backdrop", ui.Box {
+        w: .Fill,
+        h: .Fill,
+        align: .Center,
+        justify: .Center,
+        style: overlay_st,
+    }) { mut v =>
+        v.col("binding_modal", ui.Box { w: .Fixed { pt: 376.0 }, gap: 14.0, style: modal_st }) { mut v =>
+            // Header with control mark chip
+            v.row("bm_hdr", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("bm_hl", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    if !ed.control_mark.is_empty() {
+                        v.row("bm_mk_pill", ui.Box { w: .Hug, align: .Center, style: v.style(style_chip_accent()) }) { mut v =>
+                            v.text("bm_mk", ed.control_mark, v.style(style_text(c_primary(), font_mono_xs())))
+                        }
+                    }
+                    v.text("bm_title", ed.control_label, v.style(style_text(c_fg(), font_h2())))
+                }
+                v.button_styled("bm_close", "×", v.style(style_btn_ghost(false)), Msg.CloseBinding)
+            }
+
+            // Current action display with rendered key-chord badges
+            v.row("bm_curr", ui.Box {
+                align: .Center,
+                justify: .SpaceBetween,
+                gap: 8.0,
+                style: v.style(ui.Style { bg: .Some(c_muted()), radius: 8.0, pad: ui.Insets.xy(10.0, 9.0) }),
+            }) { mut v =>
+                v.row("bm_curr_keys", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                    if !action.is_empty() && !is_pointer_action(action) {
+                        let parts = action.split("+")
+                        for i in 0..parts.len() {
+                            v.row("kbd_pill_$i", ui.Box { w: .Hug, align: .Center, style: kbd_st }) { mut v =>
+                                v.text("kbd_$i", action_label(parts[i]), v.style(style_text(c_fg(), font_mono_xs())))
+                            }
+                        }
+                    } else if action.is_empty() {
+                        v.text("val", "Unassigned", v.style(style_text(c_muted_fg(), font_small_semi())))
+                    } else {
+                        v.text("val", action_label(action), v.style(style_text(c_fg(), font_semibold())))
+                    }
+                }
+                if s.active_profile is .Some(_) {
+                    let badge_txt = if inherited { "Inherited" } else { "Override" }
+                    v.row("badge_pill", ui.Box {
+                        w: .Hug,
+                        align: .Center,
+                        style: v.style(ui.Style {
+                            bg: .Some(if inherited { c_secondary() } else { c_accent() }),
+                            border: .Some(if inherited { c_border() } else { c_ring_soft() }),
+                            border_w: 1.0,
+                            radius: 999.0,
+                            pad: ui.Insets.xy(7.0, 2.0),
+                        }),
+                    }) { mut v =>
+                        v.text("badge", badge_txt, v.style(style_text(if inherited { c_muted_fg() } else { c_accent_fg() }, font_xs())))
+                    }
+                }
+            }
+
+            // Record shortcut button
+            let rec_lbl = if ed.listening { "Press a key shortcut (Esc cancels)" } else { "Record shortcut" }
+            v.button_styled("bm_rec", rec_lbl, v.style(style_btn_outline(ed.listening)), Msg.ToggleListening)
+
+            // Quick presets (2-row grid)
+            v.col("bm_qp_grp", ui.Box { gap: 6.0 }) { mut v =>
+                v.text("bm_qp_lbl", "Quick presets", v.style(style_text(c_muted_fg(), font_xs())))
+                v.row("bm_qp1", ui.Box { gap: 6.0 }) { mut v =>
+                    v.button_styled("qp_undo", "Undo", v.style(style_btn_outline(eq_ignore_ascii_case(action, "Control+Z"))), Msg.SetBindingValue { value: .Some("Control+Z") })
+                    v.button_styled("qp_redo", "Redo", v.style(style_btn_outline(eq_ignore_ascii_case(action, "Control+Shift+Z"))), Msg.SetBindingValue { value: .Some("Control+Shift+Z") })
+                    v.button_styled("qp_pan", "Space", v.style(style_btn_outline(eq_ignore_ascii_case(action, "Space"))), Msg.SetBindingValue { value: .Some("Space") })
+                    v.button_styled("qp_save", "Save", v.style(style_btn_outline(eq_ignore_ascii_case(action, "Control+S"))), Msg.SetBindingValue { value: .Some("Control+S") })
+                }
+                v.row("bm_qp2", ui.Box { gap: 6.0 }) { mut v =>
+                    v.button_styled("qp_zp", "Zoom +", v.style(style_btn_outline(eq_ignore_ascii_case(action, "Control+Plus"))), Msg.SetBindingValue { value: .Some("Control+Plus") })
+                    v.button_styled("qp_zm", "Zoom −", v.style(style_btn_outline(eq_ignore_ascii_case(action, "Control+Minus"))), Msg.SetBindingValue { value: .Some("Control+Minus") })
+                    v.button_styled("qp_b1", "Brush [", v.style(style_btn_outline(eq_ignore_ascii_case(action, "LeftBracket"))), Msg.SetBindingValue { value: .Some("LeftBracket") })
+                    v.button_styled("qp_b2", "Brush ]", v.style(style_btn_outline(eq_ignore_ascii_case(action, "RightBracket"))), Msg.SetBindingValue { value: .Some("RightBracket") })
+                }
+            }
+
+            // Mouse & Scroll actions
+            v.col("bm_ptr_grp", ui.Box { gap: 6.0 }) { mut v =>
+                v.text("bm_ptr_lbl", "Mouse or scroll action", v.style(style_text(c_muted_fg(), font_xs())))
+                let actions = pointer_actions()
+                v.row("bm_ptr_r1", ui.Box { gap: 6.0 }) { mut v =>
+                    for i in 0..3u64 {
+                        let a = actions[i]
+                        v.button_styled("pa_$i", a.label, v.style(style_btn_outline(eq_ignore_ascii_case(action, a.value))), Msg.SetBindingValue { value: .Some(a.value.clone()) })
+                    }
+                }
+                v.row("bm_ptr_r2", ui.Box { gap: 6.0 }) { mut v =>
+                    for i in 3..actions.len() {
+                        let a = actions[i]
+                        v.button_styled("pa_$i", a.label, v.style(style_btn_outline(eq_ignore_ascii_case(action, a.value))), Msg.SetBindingValue { value: .Some(a.value.clone()) })
+                    }
+                }
+            }
+
+            // Manual OTD key entry
+            v.col("bm_man_grp", ui.Box { gap: 6.0 }) { mut v =>
+                v.text("bm_man_lbl", "Or enter OpenTabletDriver key names", v.style(style_text(c_muted_fg(), font_xs())))
+                let field_st = v.style(ui.Style {
+                    bg: .Some(c_surface()),
+                    border: .Some(c_input_border()),
+                    hover_border: .Some(c_ring()),
+                    border_w: 1.0,
+                    radius: 6.0,
+                    pad: ui.Insets.xy(10.0, 6.0),
+                    color: .Some(c_fg()),
+                    font: font_small(),
+                })
+                v.row("bm_man_row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    v.field("bm_man_in", "Control+Shift+Z", ed.manual_text, ui.FieldSpec { style: field_st }) { move text =>
+                        Msg.ManualBindingChange { text }
+                    }
+                    v.button_styled("bm_man_set", "Set", v.style(style_btn_primary(true)), Msg.SubmitManualBinding)
+                }
+                if !ed.manual_error.is_empty() {
+                    v.row("bm_err_row", ui.Box {
+                        style: v.style(ui.Style {
+                            bg: .Some(c_destructive_bg()),
+                            border: .Some(c_destructive_border()),
+                            border_w: 1.0,
+                            radius: 6.0,
+                            pad: ui.Insets.xy(8.0, 5.0),
+                            fade_enter: true,
+                            fade_exit: true,
+                        }),
+                    }) { mut v =>
+                        v.text("bm_err", ed.manual_error, v.style(style_text(c_destructive(), font_xs())))
+                    }
+                }
+            }
+
+            // Tools row: Clear / Keep / Use All apps
+            v.row("bm_tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let clear_val: Option<str> = if s.active_profile is .Some(_) { .Some("") } else { .None }
+                v.button_styled("bm_clr", "Clear binding", v.style(style_btn_ghost(false)), Msg.SetBindingValue { value: clear_val })
+                if s.active_profile is .Some(_) {
+                    if inherited && !action.is_empty() {
+                        v.button_styled("bm_keep", "Keep override", v.style(style_btn_ghost(false)), Msg.SetBindingValue { value: .Some(action.clone()) })
+                    } else if !inherited {
+                        v.button_styled("bm_inh", "Use All apps", v.style(style_btn_ghost(false)), Msg.SetBindingValue { value: .None })
+                    }
+                }
+            }
+
+            if !group_on {
+                v.row("bm_warn_row", ui.Box {
+                    align: .Center,
+                    justify: .SpaceBetween,
+                    gap: 8.0,
+                    style: v.style(ui.Style {
+                        bg: .Some(c_warning_bg()),
+                        border: .Some(c_warning_border()),
+                        border_w: 1.0,
+                        radius: 7.0,
+                        pad: ui.Insets.xy(10.0, 7.0),
+                        fade_enter: true,
+                        fade_exit: true,
+                    }),
+                }) { mut v =>
+                    v.text("bm_warn", "${group_label(ed.group)} are off — enable them to use this binding.", v.style(style_text(c_warning_fg(), font_xs())))
+                    v.button_styled("bm_en_grp", "Enable", v.style(style_btn_outline(false)), Msg.ToggleGroup { group: ed.group })
+                }
+            }
+        }
+        if ed.listening {
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Key { key, repeat } => {
+                        if repeat { return .Take }
+                        if key is .Escape { return .Send(Msg.CloseBinding) }
+                        if key is .Tab && !ev.mods.cmd && !ev.mods.opt && !ev.mods.ctrl { return .Pass }
+                        match shortcut_from_key(key, ev.mods) {
+                            .Some(sc) => .Send(Msg.CaptureShortcut { shortcut: sc })
+                            .None => .Pass
+                        }
+                    }
+                    .Text { text } => {
+                        if text.len() == 1u64 {
+                            let ch = text.byte(0u64).to_u32()
+                            match shortcut_from_key(ui.KeyIn.Char { ch }, ev.mods) {
+                                .Some(sc) => .Send(Msg.CaptureShortcut { shortcut: sc })
+                                .None => .Pass
+                            }
+                        } else {
+                            .Pass
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
+        }
+    }
+}

@@ -5,7 +5,7 @@ using OpenTabletDriver.Plugin;
 
 namespace Hs610Controls;
 
-internal sealed class HyprlandFocusTracker : IDisposable
+internal sealed class HyprlandFocusTracker : IFocusTracker
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly object _sync = new();

@@ -1,0 +1,252 @@
+namespace tablet_controls
+
+@derive(Eq, Show, Copy)
+pub enum WorkspaceTab {
+    Tablet
+    Area
+    Pen
+    Soft
+    Plugins
+}
+
+@derive(Eq, Show)
+pub struct AreaConfig {
+    pub area_mode: str = "Full Area"
+    pub rotation: i64 = 0
+    pub lock_aspect_ratio: bool = true
+    pub clipping: bool = true
+    pub area_limiting: bool = false
+    pub output_mode: str = "Absolute Mode"
+    pub display_index: i64 = 0
+    pub displays: Vec<str> = ["Primary Display"]
+    pub full_w: f64 = 254.0
+    pub full_h: f64 = 158.75
+    pub tablet_w: f64 = 254.0
+    pub tablet_h: f64 = 158.75
+    pub tablet_x: f64 = 127.0
+    pub tablet_y: f64 = 79.375
+    pub dirty: bool = false
+    pub notice: str = ""
+    pub error: str = ""
+}
+
+@derive(Eq, Show)
+pub struct BindingEditorState {
+    pub open: bool = false
+    pub control_id: str = ""
+    pub control_label: str = ""
+    pub control_mark: str = ""
+    pub group: ControlGroup = .PressKeys
+    pub listening: bool = true
+    pub manual_text: str = ""
+    pub manual_error: str = ""
+    pub capture_hint: str = ""
+}
+
+@derive(Eq, Show)
+pub struct AddProfileModal {
+    pub open: bool = false
+    pub manual_text: str = ""
+    pub error: str = ""
+}
+
+@derive(Eq, Show)
+pub struct InstallZipModal {
+    pub open: bool = false
+    pub path_text: str = ""
+    pub error: str = ""
+}
+
+pub struct AppState {
+    pub devices: Vec<DeviceSpec> = []
+    pub active_device_ix: u64 = 0u64
+    pub device_menu_open: bool = false
+    pub settings_path: str = ""
+    pub saved: Settings = default_settings()
+    pub saved_revision: str = ""
+    pub draft: Settings = default_settings()
+    pub status: DeviceStatus = DeviceStatus {}
+    pub tab: WorkspaceTab = .Tablet
+    pub active_profile: Option<str> = .None
+    pub active_ring_mode_ix: u64 = 0u64
+    pub binding_editor: BindingEditorState = BindingEditorState {}
+    pub add_profile: AddProfileModal = AddProfileModal {}
+    pub install_zip: InstallZipModal = InstallZipModal {}
+    pub plugins: Option<DriverPluginSnapshot> = .None
+    pub plugin_changes: Vec<DriverPluginChange> = []
+    pub plugin_notice: str = ""
+    pub plugin_error: str = ""
+    pub area: AreaConfig = AreaConfig {}
+    pub error: str = ""
+    pub notice: str = ""
+    pub toast: str = ""
+    pub demo_mode: bool = false
+    pub floating_panel: bool = true
+    pub tablet_img: ui.ImageId = ui.ImageId.none()
+    pub pen_img: ui.ImageId = ui.ImageId.none()
+    pub screen_img: ui.ImageId = ui.ImageId.none()
+    pub screen_img_w: f32 = 16.0
+    pub screen_img_h: f32 = 9.0
+    pub device_images: Vec<(ui.ImageId, ui.ImageId)> = []
+    pub icons: IconSet = IconSet {}
+}
+
+pub enum Msg {
+    Noop
+    Quit
+    SelectDevice { ix: u64 }
+    ToggleDeviceMenu
+    CloseDeviceMenu
+    RefreshDevices
+    SelectTab { tab: WorkspaceTab }
+    SelectProfile { id: Option<str> }
+    ToggleEnabled
+    Save
+    Discard
+    RefreshStatus
+    ToggleGroup { group: ControlGroup }
+    CycleGroupOverride { group: ControlGroup }
+    SelectRingMode { ix: u64 }
+    SetRingDir { dir: Option<RingDirection> }
+    OpenBinding { id: str, label: str, mark: str, group: ControlGroup }
+    CloseBinding
+    ToggleListening
+    CaptureShortcut { shortcut: str }
+    SetBindingValue { value: Option<str> }
+    ManualBindingChange { text: str }
+    SubmitManualBinding
+    SetGamma { gamma: f64 }
+    ResetGamma
+    ToggleSoftZones
+    SetSoftZoneHeight { height: f64 }
+    SetSoftZoneArmButton { button: i64 }
+    OpenAddProfile
+    CloseAddProfile
+    AddProfileFieldChange { text: str }
+    PickRunningApp { app_id: str }
+    SubmitAddProfile
+    RemoveActiveProfile
+    RefreshPlugins
+    TogglePlugin { kind: DriverPluginKind, id: str, current_enabled: bool }
+    DiscardPluginChanges
+    ApplyPluginChanges
+    EnableRequiredFilter
+    UninstallPlugin { package_name: str }
+    SetRotation { degrees: i64 }
+    SetAreaMode { mode: str }
+    AdjustAreaScale { scale_pct: i64 }
+    ToggleAspectLock
+    ToggleClipping
+    ToggleAreaLimiting
+    SetOutputMode { mode: str }
+    SelectDisplay { index: i64 }
+    ApplyAreaSettings
+    RefreshAreaSettings
+    OpenInstallZip
+    CloseInstallZip
+    InstallZipFieldChange { text: str }
+    SubmitInstallZip
+}
+
+pub fn active_device(s: AppState) -> DeviceSpec {
+    if s.active_device_ix < s.devices.len() {
+        clone_device(s.devices[s.active_device_ix])
+    } else {
+        huion_hs610_default()
+    }
+}
+
+pub fn clone_device(d: DeviceSpec) -> DeviceSpec {
+    let pids: Vec<str> = []
+    for i in 0..d.usb.product_ids.len() { pids.push(d.usb.product_ids[i].clone()) }
+    let pnames: Vec<str> = []
+    for i in 0..d.usb.product_names.len() { pnames.push(d.usb.product_names[i].clone()) }
+    let modes: Vec<RingModeSpec> = []
+    for i in 0..d.ring.modes.len() {
+        let m = d.ring.modes[i]
+        modes.push(RingModeSpec {
+            id: m.id.clone(),
+            label: m.label.clone(),
+            normal_value: m.normal_value.clone(),
+            normal_label: m.normal_label.clone(),
+            reverse_value: m.reverse_value.clone(),
+            reverse_label: m.reverse_label.clone(),
+        })
+    }
+    let express: Vec<ControlSpec> = []
+    for i in 0..d.express.len() {
+        let c = d.express[i]
+        express.push(ControlSpec { id: c.id.clone(), label: c.label.clone(), mark: c.mark.clone(), x: c.x, y: c.y })
+    }
+    let pen: Vec<ControlSpec> = []
+    for i in 0..d.pen.len() {
+        let c = d.pen[i]
+        pen.push(ControlSpec { id: c.id.clone(), label: c.label.clone(), mark: c.mark.clone(), x: c.x, y: c.y })
+    }
+    let soft: Vec<ControlSpec> = []
+    for i in 0..d.soft.len() {
+        let c = d.soft[i]
+        soft.push(ControlSpec { id: c.id.clone(), label: c.label.clone(), mark: c.mark.clone(), x: c.x, y: c.y })
+    }
+    DeviceSpec {
+        id: d.id.clone(),
+        name: d.name.clone(),
+        brand: d.brand.clone(),
+        model: d.model.clone(),
+        pen_model: d.pen_model.clone(),
+        config_dir_name: d.config_dir_name.clone(),
+        base_dir: d.base_dir.clone(),
+        otd: OtdSpec {
+            tablet_name: d.otd.tablet_name.clone(),
+            filter_id: d.otd.filter_id.clone(),
+            filter_name: d.otd.filter_name.clone(),
+            plugin_package: d.otd.plugin_package.clone(),
+        },
+        usb: UsbSpec {
+            vendor_id: d.usb.vendor_id.clone(),
+            product_ids: pids,
+            product_names: pnames,
+        },
+        caps: d.caps,
+        assets: AssetSpec {
+            tablet_image: d.assets.tablet_image.clone(),
+            tablet_width: d.assets.tablet_width,
+            tablet_height: d.assets.tablet_height,
+            tablet_offset_x: d.assets.tablet_offset_x,
+            tablet_offset_y: d.assets.tablet_offset_y,
+            tablet_scene_width: d.assets.tablet_scene_width,
+            tablet_scene_height: d.assets.tablet_scene_height,
+            pen_image: d.assets.pen_image.clone(),
+            pen_width: d.assets.pen_width,
+            pen_height: d.assets.pen_height,
+            pen_offset_x: d.assets.pen_offset_x,
+            pen_offset_y: d.assets.pen_offset_y,
+            pen_scene_width: d.assets.pen_scene_width,
+            pen_scene_height: d.assets.pen_scene_height,
+        },
+        soft_bounds: d.soft_bounds,
+        ring: RingSpec {
+            center_x: d.ring.center_x,
+            center_y: d.ring.center_y,
+            center_hint: d.ring.center_hint.clone(),
+            modes,
+        },
+        express,
+        pen,
+        soft,
+    }
+}
+
+pub fn is_dirty(s: AppState) -> bool {
+    s.saved != s.draft
+}
+
+pub fn pending_plugin_enabled(s: AppState, kind: DriverPluginKind, id: str, base_enabled: bool) -> bool {
+    for i in 0..s.plugin_changes.len() {
+        let ch = s.plugin_changes[i]
+        if ch.kind == kind && ch.id == id {
+            return ch.enabled
+        }
+    }
+    base_enabled
+}

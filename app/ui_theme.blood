@@ -1,0 +1,236 @@
+namespace tablet_controls
+
+// Swiss Industrial / Warm Paper & Signal Red Brandkit palette
+// refined for Blood's native GPU renderer.
+pub fn c_bg() -> ui.Color { ui.Color.srgb(247u8, 244u8, 238u8, 1.0) }        // #F7F4EE warm light paper
+pub fn c_stage() -> ui.Color { ui.Color.srgb(247u8, 244u8, 238u8, 1.0) }     // #F7F4EE open paper canvas
+pub fn c_surface() -> ui.Color { ui.Color.srgb(252u8, 251u8, 248u8, 1.0) }   // #FCFBF8 inputs, buttons, callouts
+pub fn c_fg() -> ui.Color { ui.Color.srgb(19u8, 19u8, 19u8, 1.0) }           // #131313 primary ink
+pub fn c_primary() -> ui.Color { ui.Color.srgb(216u8, 59u8, 56u8, 1.0) }     // #D83B38 signal red
+pub fn c_primary_hover() -> ui.Color { ui.Color.srgb(184u8, 46u8, 43u8, 1.0) } // #B82E2B signal red hover
+pub fn c_primary_fg() -> ui.Color { ui.Color.srgb(250u8, 248u8, 244u8, 1.0) }  // #FAF8F4 warm paper on signal red
+pub fn c_secondary() -> ui.Color { ui.Color.srgb(229u8, 224u8, 213u8, 1.0) }   // #E5E0D5
+pub fn c_muted() -> ui.Color { ui.Color.srgb(237u8, 233u8, 223u8, 1.0) }       // #EDE9DF
+pub fn c_muted_fg() -> ui.Color { ui.Color.srgb(119u8, 116u8, 111u8, 1.0) }    // #77746F graphite
+pub fn c_accent() -> ui.Color { ui.Color.srgb(245u8, 228u8, 226u8, 1.0) }      // #F5E4E2 warm red-paper active tint
+pub fn c_accent_fg() -> ui.Color { ui.Color.srgb(19u8, 19u8, 19u8, 1.0) }      // #131313 high-contrast ink on active tint
+pub fn c_border() -> ui.Color { ui.Color.srgb(217u8, 212u8, 201u8, 1.0) }      // #D9D4C9 warm stone hairline
+pub fn c_border_strong() -> ui.Color { ui.Color.srgb(185u8, 179u8, 167u8, 1.0) } // #B9B3A7
+pub fn c_input_border() -> ui.Color { ui.Color.srgb(143u8, 138u8, 128u8, 1.0) }  // #8F8A80
+pub fn c_ring() -> ui.Color { ui.Color.srgb(216u8, 59u8, 56u8, 1.0) }          // #D83B38 signal red focus/active border
+pub fn c_ring_soft() -> ui.Color { ui.Color.srgb(216u8, 59u8, 56u8, 0.34) }
+pub fn c_sidebar() -> ui.Color { ui.Color.srgb(237u8, 233u8, 223u8, 1.0) }     // #EDE9DF warm stone paper
+pub fn c_destructive() -> ui.Color { ui.Color.srgb(166u8, 38u8, 36u8, 1.0) }
+pub fn c_destructive_bg() -> ui.Color { ui.Color.srgb(251u8, 234u8, 233u8, 1.0) }
+pub fn c_destructive_border() -> ui.Color { ui.Color.srgb(230u8, 187u8, 185u8, 1.0) }
+pub fn c_success() -> ui.Color { ui.Color.srgb(43u8, 111u8, 75u8, 1.0) }
+pub fn c_success_bg() -> ui.Color { ui.Color.srgb(233u8, 243u8, 236u8, 1.0) }
+pub fn c_success_border() -> ui.Color { ui.Color.srgb(43u8, 111u8, 75u8, 0.35) }
+pub fn c_warning_bg() -> ui.Color { ui.Color.srgb(250u8, 241u8, 221u8, 1.0) }
+pub fn c_warning_border() -> ui.Color { ui.Color.srgb(176u8, 125u8, 38u8, 0.42) }
+pub fn c_warning_fg() -> ui.Color { ui.Color.srgb(133u8, 89u8, 16u8, 1.0) }
+pub fn c_leader() -> ui.Color { ui.Color.srgb(143u8, 138u8, 128u8, 1.0) }      // #8F8A80 warm graphite leaders
+pub fn c_grid_line() -> ui.Color { ui.Color.srgb(227u8, 221u8, 208u8, 1.0) }   // #E3DDD0 warm paper grid
+pub fn c_axis_line() -> ui.Color { ui.Color.srgb(143u8, 138u8, 128u8, 1.0) }   // #8F8A80 warm graphite axes
+pub fn c_linear_ref() -> ui.Color { ui.Color.srgb(163u8, 157u8, 146u8, 1.0) }  // #A39D92 warm linear ref
+pub fn c_hotspot_bg() -> ui.Color { ui.Color.srgb(19u8, 19u8, 19u8, 0.88) }    // rgba(19,19,19,0.88)
+pub fn c_hotspot_border() -> ui.Color { ui.Color.srgb(237u8, 233u8, 223u8, 1.0) } // #EDE9DF
+pub fn c_hotspot_hover() -> ui.Color { ui.Color.srgb(216u8, 59u8, 56u8, 1.0) }    // #D83B38
+pub fn c_soft_band_fill() -> ui.Color { ui.Color.srgb(216u8, 59u8, 56u8, 0.16) }  // rgba(216,59,56,0.16)
+pub fn c_soft_band_border() -> ui.Color { ui.Color.srgb(216u8, 59u8, 56u8, 0.85) } // rgba(216,59,56,0.85)
+pub fn c_backdrop() -> ui.Color { ui.Color.srgb(19u8, 19u8, 19u8, 0.36) }
+pub fn c_switch_off() -> ui.Color { ui.Color.srgb(212u8, 207u8, 196u8, 1.0) }  // #D4CFC4
+
+pub fn font_body() -> ui.Font { ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR } }
+pub fn font_medium() -> ui.Font { ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM } }
+pub fn font_semibold() -> ui.Font { ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD } }
+pub fn font_num_semibold() -> ui.Font { ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD, tabular_digits: true } }
+pub fn font_small() -> ui.Font { ui.Font { size_pt: 12.0, face: ui.FACE_REGULAR } }
+pub fn font_small_semi() -> ui.Font { ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD } }
+pub fn font_num_small_semi() -> ui.Font { ui.Font { size_pt: 12.0, face: ui.FACE_SEMIBOLD, tabular_digits: true } }
+pub fn font_xs() -> ui.Font { ui.Font { size_pt: 11.0, face: ui.FACE_MEDIUM } }
+pub fn font_num_xs() -> ui.Font { ui.Font { size_pt: 11.0, face: ui.FACE_MEDIUM, tabular_digits: true } }
+pub fn font_mono_xs() -> ui.Font { ui.Font { size_pt: 11.0, face: ui.FACE_MONO, tabular_digits: true } }
+pub fn font_h1() -> ui.Font { ui.Font { size_pt: 28.0, face: ui.FACE_BOLD } }
+pub fn font_h2() -> ui.Font { ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD } }
+pub fn font_brand() -> ui.Font { ui.Font { size_pt: 15.0, face: ui.FACE_BOLD } }
+
+pub fn style_text(c: ui.Color, f: ui.Font) -> ui.Style {
+    ui.Style { color: .Some(c), font: f }
+}
+
+pub fn style_btn_primary(enabled: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(if enabled { c_primary() } else { c_secondary() }),
+        hover_bg: .Some(if enabled { c_primary_hover() } else { c_secondary() }),
+        pressed_bg: .Some(if enabled { c_primary_hover() } else { c_secondary() }),
+        color: .Some(if enabled { c_primary_fg() } else { c_muted_fg() }),
+        hover_color: .Some(if enabled { c_primary_fg() } else { c_muted_fg() }),
+        pressed_color: .Some(if enabled { c_primary_fg() } else { c_muted_fg() }),
+        border: .Some(if enabled { c_primary() } else { c_border() }),
+        hover_border: .Some(if enabled { c_primary_hover() } else { c_border() }),
+        pressed_border: .Some(if enabled { c_primary_hover() } else { c_border() }),
+        border_w: 1.0,
+        radius: 7.0,
+        pad: ui.Insets.xy(12.0, 6.0),
+        font: font_small_semi(),
+        inherit_hover: true,
+    }
+}
+
+pub fn style_btn_outline(active: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(if active { c_accent() } else { c_surface() }),
+        hover_bg: .Some(c_accent()),
+        pressed_bg: .Some(c_accent()),
+        color: .Some(if active { c_accent_fg() } else { c_fg() }),
+        hover_color: .Some(c_accent_fg()),
+        pressed_color: .Some(c_primary()),
+        border: .Some(if active { c_ring() } else { c_border_strong() }),
+        hover_border: .Some(c_ring()),
+        pressed_border: .Some(c_primary()),
+        border_w: 1.0,
+        radius: 7.0,
+        pad: ui.Insets.xy(10.0, 6.0),
+        font: font_small_semi(),
+        inherit_hover: true,
+    }
+}
+
+pub fn style_btn_ghost(active: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(if active { c_accent() } else { ui.Color.clear() }),
+        hover_bg: .Some(c_secondary()),
+        pressed_bg: .Some(c_accent()),
+        color: .Some(if active { c_accent_fg() } else { c_muted_fg() }),
+        hover_color: .Some(if active { c_accent_fg() } else { c_fg() }),
+        pressed_color: .Some(c_accent_fg()),
+        radius: 6.0,
+        pad: ui.Insets.xy(10.0, 6.0),
+        font: font_small_semi(),
+        inherit_hover: true,
+    }
+}
+
+pub fn style_btn_destructive() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_destructive_bg()),
+        hover_bg: .Some(c_destructive_border()),
+        pressed_bg: .Some(c_destructive_border()),
+        color: .Some(c_destructive()),
+        hover_color: .Some(c_destructive()),
+        pressed_color: .Some(c_destructive()),
+        border: .Some(c_destructive_border()),
+        hover_border: .Some(c_destructive()),
+        pressed_border: .Some(c_destructive()),
+        border_w: 1.0,
+        radius: 7.0,
+        pad: ui.Insets.xy(10.0, 6.0),
+        font: font_small_semi(),
+        inherit_hover: true,
+    }
+}
+
+pub fn style_card() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_surface()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        radius: 10.0,
+        pad: ui.Insets.all(16.0),
+    }
+}
+
+pub fn style_pill(active: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(if active { c_success_bg() } else { c_muted() }),
+        border: .Some(if active { c_success_border() } else { c_border() }),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(10.0, 4.0),
+        animate: true,
+    }
+}
+
+pub fn style_pill_warning() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_warning_bg()),
+        border: .Some(c_warning_border()),
+        border_w: 1.0,
+        radius: 999.0,
+        pad: ui.Insets.xy(10.0, 4.0),
+        animate: true,
+    }
+}
+
+pub fn style_chip_accent() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_accent()),
+        border: .Some(c_ring_soft()),
+        border_w: 1.0,
+        radius: 6.0,
+        pad: ui.Insets.xy(8.0, 2.0),
+    }
+}
+
+pub fn style_backdrop() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_backdrop()),
+        overlay: true,
+        fade_enter: true,
+        fade_exit: true,
+    }
+}
+
+// Elevation declared cleanly with shadow only (no 1px border under wide soft shadow).
+pub fn style_modal() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_surface()),
+        radius: 12.0,
+        pad: ui.Insets.all(20.0),
+        shadow_blur: 28.0,
+        shadow_dy: 10.0,
+        shadow_alpha: 0.22,
+        fade_enter: true,
+        fade_exit: true,
+        enter_dy: 6.0,
+    }
+}
+
+pub fn draw_switch<Msg>(mut v: ui.View<Msg>, key: str, checked: bool, move msg: Msg) {
+    let track_bg = if checked { c_primary() } else { c_switch_off() }
+    let track_hover = if checked { c_primary_hover() } else { c_border_strong() }
+    let track_border = if checked { c_primary() } else { c_border_strong() }
+    let track_hover_border = if checked { c_primary_hover() } else { c_input_border() }
+    let track_st = v.style(ui.Style {
+        bg: .Some(track_bg),
+        hover_bg: .Some(track_hover),
+        border: .Some(track_border),
+        hover_border: .Some(track_hover_border),
+        pressed_border: .Some(c_primary()),
+        border_w: 1.0,
+        radius: 10.0,
+        pad: ui.Insets.all(2.0),
+        animate: true,
+        inherit_hover: true,
+    })
+    let thumb_st = v.style(ui.Style {
+        bg: .Some(c_primary_fg()),
+        radius: 7.0,
+        animate: true,
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: 36.0 },
+        h: .Fixed { pt: 20.0 },
+        align: .Center,
+        justify: if checked { .End } else { .Start },
+        style: track_st,
+    }) { mut v =>
+        v.on_click(move msg)
+        v.rect("thumb", ui.Box {
+            w: .Fixed { pt: 14.0 },
+            h: .Fixed { pt: 14.0 },
+            style: thumb_st,
+        })
+    }
+}

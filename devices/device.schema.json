@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tablet Device Manifest",
+  "description": "Declarative hardware, OpenTabletDriver, and UI coordinate specification for an integrated drawing tablet.",
+  "type": "object",
+  "required": ["schemaVersion", "id", "name", "brand", "model", "configDirName", "otd", "usb", "capabilities", "assets", "controls"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "name": { "type": "string", "minLength": 1 },
+    "brand": { "type": "string", "minLength": 1 },
+    "model": { "type": "string", "minLength": 1 },
+    "penModel": { "type": "string" },
+    "configDirName": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "otd": {
+      "type": "object",
+      "required": ["tabletName", "filterId", "filterName", "pluginPackage"],
+      "properties": {
+        "tabletName": { "type": "string", "minLength": 1 },
+        "filterId": { "type": "string", "minLength": 1 },
+        "filterName": { "type": "string", "minLength": 1 },
+        "pluginPackage": { "type": "string", "minLength": 1 }
+      }
+    },
+    "usb": {
+      "type": "object",
+      "required": ["vendorId", "productIds", "productNames"],
+      "properties": {
+        "vendorId": { "type": "string", "pattern": "^[0-9a-fA-F]{4}$" },
+        "productIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[0-9a-fA-F]{4}$" }
+        },
+        "productNames": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "required": ["pressKeys", "touchRing", "softKeys", "pressureCurve", "penButtons"],
+      "properties": {
+        "pressKeys": { "type": "boolean" },
+        "touchRing": { "type": "boolean" },
+        "softKeys": { "type": "boolean" },
+        "pressureCurve": { "type": "boolean" },
+        "penButtons": { "type": "boolean" }
+      }
+    },
+    "assets": {
+      "type": "object",
+      "required": ["tabletImage", "tabletWidth", "tabletHeight", "tabletOffsetX", "tabletOffsetY", "tabletSceneWidth", "tabletSceneHeight"],
+      "properties": {
+        "tabletImage": { "type": "string" },
+        "tabletWidth": { "type": "number", "exclusiveMinimum": 0 },
+        "tabletHeight": { "type": "number", "exclusiveMinimum": 0 },
+        "tabletOffsetX": { "type": "number" },
+        "tabletOffsetY": { "type": "number" },
+        "tabletSceneWidth": { "type": "number", "exclusiveMinimum": 0 },
+        "tabletSceneHeight": { "type": "number", "exclusiveMinimum": 0 },
+        "penImage": { "type": "string" },
+        "penWidth": { "type": "number" },
+        "penHeight": { "type": "number" },
+        "penOffsetX": { "type": "number" },
+        "penOffsetY": { "type": "number" },
+        "penSceneWidth": { "type": "number" },
+        "penSceneHeight": { "type": "number" }
+      }
+    },
+    "softZoneBounds": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" }
+      }
+    },
+    "ring": {
+      "type": "object",
+      "required": ["centerX", "centerY", "modes"],
+      "properties": {
+        "centerX": { "type": "number" },
+        "centerY": { "type": "number" },
+        "centerHint": { "type": "string" },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "normalValue", "normalLabel", "reverseValue", "reverseLabel"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "normalValue": { "type": "string" },
+              "normalLabel": { "type": "string" },
+              "reverseValue": { "type": "string" },
+              "reverseLabel": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "object",
+      "required": ["express", "pen", "soft"],
+      "properties": {
+        "express": { "$ref": "#/$defs/controlList" },
+        "pen": { "$ref": "#/$defs/controlList" },
+        "soft": { "$ref": "#/$defs/controlList" }
+      }
+    }
+  },
+  "$defs": {
+    "controlList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "mark", "x", "y"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "mark": { "type": "string", "minLength": 1 },
+          "x": { "type": "number" },
+          "y": { "type": "number" }
+        }
+      }
+    }
+  }
+}

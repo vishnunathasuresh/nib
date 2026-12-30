@@ -1,0 +1,757 @@
+namespace tablet_controls
+
+pub const MAX_SETTINGS_BYTES: u64 = 262144u64
+pub const MAX_APP_ID_BYTES: u64 = 200u64
+pub const MAX_BINDING_ID_BYTES: u64 = 64u64
+pub const MAX_ACTION_BYTES: u64 = 200u64
+
+@derive(Eq, Show, Copy)
+pub struct SoftZones {
+    pub has_enabled: bool = false
+    pub enabled: bool = false
+    pub has_height_percent: bool = false
+    pub height_percent: f64 = 6.0
+    pub has_arm_pen_button: bool = false
+    pub arm_pen_button: i64 = 1
+}
+
+@derive(Eq, Show)
+pub struct BindingEntry {
+    pub key: str
+    pub value: str
+}
+
+@derive(Eq, Show)
+pub struct Profile {
+    pub press_keys: Option<bool> = .None
+    pub soft_keys: Option<bool> = .None
+    pub touch_ring: Option<bool> = .None
+    pub pressure_gamma: Option<f64> = .None
+    pub bindings: Vec<BindingEntry> = []
+    pub has_soft_zones: bool = false
+    pub soft_zones: SoftZones = SoftZones {}
+}
+
+@derive(Eq, Show)
+pub struct AppProfileEntry {
+    pub id: str
+    pub profile: Profile
+}
+
+@derive(Eq, Show)
+pub struct Settings {
+    pub enabled: bool = false
+    pub global: Profile = Profile {}
+    pub apps: Vec<AppProfileEntry> = []
+}
+
+@derive(Eq, Show)
+pub struct SettingsVersion {
+    pub settings: Settings
+    pub revision: str
+}
+
+@derive(Eq, Show)
+pub struct Conflict {
+    pub path: str
+    pub draft_value: str
+    pub latest_value: str
+}
+
+pub fn default_settings() -> Settings {
+    Settings {
+        enabled: false,
+        global: Profile {
+            press_keys: .Some(true),
+            soft_keys: .Some(false),
+            touch_ring: .Some(true),
+            pressure_gamma: .Some(1.0),
+            bindings: [],
+            has_soft_zones: true,
+            soft_zones: SoftZones {
+                has_enabled: true,
+                enabled: true,
+                has_height_percent: true,
+                height_percent: 6.0,
+                has_arm_pen_button: true,
+                arm_pen_button: 1,
+            },
+        },
+        apps: [],
+    }
+}
+
+pub fn demo_settings() -> Settings {
+    Settings {
+        enabled: true,
+        global: Profile {
+            press_keys: .Some(true),
+            soft_keys: .Some(true),
+            touch_ring: .Some(true),
+            pressure_gamma: .Some(1.15),
+            bindings: [
+                BindingEntry { key: "express.1", value: "Control+Z" },
+                BindingEntry { key: "express.2", value: "Control+Shift+Z" },
+                BindingEntry { key: "express.3", value: "B" },
+                BindingEntry { key: "express.4", value: "E" },
+                BindingEntry { key: "express.5", value: "Space" },
+                BindingEntry { key: "express.6", value: "Tab" },
+                BindingEntry { key: "express.7", value: "LeftBracket" },
+                BindingEntry { key: "express.8", value: "RightBracket" },
+                BindingEntry { key: "express.9", value: "Control+S" },
+                BindingEntry { key: "express.10", value: "Escape" },
+                BindingEntry { key: "express.11", value: "MouseRight" },
+                BindingEntry { key: "express.12", value: "Control+D" },
+                BindingEntry { key: "pen.1", value: "MouseRight" },
+                BindingEntry { key: "pen.2", value: "E" },
+                BindingEntry { key: "soft.1", value: "Control+N" },
+                BindingEntry { key: "soft.2", value: "Control+O" },
+                BindingEntry { key: "soft.3", value: "Control+S" },
+                BindingEntry { key: "soft.4", value: "Control+Z" },
+            ],
+            has_soft_zones: true,
+            soft_zones: SoftZones {
+                has_enabled: true,
+                enabled: true,
+                has_height_percent: true,
+                height_percent: 6.0,
+                has_arm_pen_button: true,
+                arm_pen_button: 1,
+            },
+        },
+        apps: [
+            AppProfileEntry {
+                id: "org.kde.krita",
+                profile: Profile {
+                    press_keys: .Some(true),
+                    touch_ring: .Some(true),
+                    pressure_gamma: .Some(0.85),
+                    bindings: [
+                        BindingEntry { key: "express.1", value: "Control+Z" },
+                        BindingEntry { key: "express.3", value: "B" },
+                        BindingEntry { key: "express.4", value: "E" },
+                        BindingEntry { key: "pen.1", value: "MouseMiddle" },
+                    ],
+                },
+            },
+            AppProfileEntry {
+                id: "blender",
+                profile: Profile {
+                    pressure_gamma: .Some(1.0),
+                    bindings: [
+                        BindingEntry { key: "express.1", value: "Control+Z" },
+                        BindingEntry { key: "express.5", value: "Shift+MouseMiddle" },
+                    ],
+                },
+            },
+        ],
+    }
+}
+
+pub fn app_identity(id: str) -> str {
+    ascii_lower(id.trim())
+}
+
+pub fn find_app_index(s: Settings, id: str) -> Option<u64> {
+    let target = app_identity(id)
+    for i in 0..s.apps.len() {
+        if app_identity(s.apps[i].id) == target {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn own_binding(p: Profile, key: str) -> Option<str> {
+    let found: Option<str> = .None
+    for i in 0..p.bindings.len() {
+        if eq_ignore_ascii_case(p.bindings[i].key, key) {
+            found = .Some(p.bindings[i].value.clone())
+        }
+    }
+    found
+}
+
+pub fn effective_group(s: Settings, app_id: Option<str>, g: ControlGroup) -> bool {
+    let app_val: Option<bool> = if app_id is .Some(id) {
+        if find_app_index(s, id) is .Some(ix) {
+            match g {
+                .PressKeys => s.apps[ix].profile.press_keys
+                .TouchRing => s.apps[ix].profile.touch_ring
+                .SoftKeys => s.apps[ix].profile.soft_keys
+            }
+        } else { .None }
+    } else { .None }
+    if app_val is .Some(v) { return v }
+    let g_val = match g {
+        .PressKeys => s.global.press_keys
+        .TouchRing => s.global.touch_ring
+        .SoftKeys => s.global.soft_keys
+    }
+    g_val ?? false
+}
+
+pub fn own_group(s: Settings, app_id: Option<str>, g: ControlGroup) -> Option<bool> {
+    if app_id is .Some(id) {
+        if find_app_index(s, id) is .Some(ix) {
+            return match g {
+                .PressKeys => s.apps[ix].profile.press_keys
+                .TouchRing => s.apps[ix].profile.touch_ring
+                .SoftKeys => s.apps[ix].profile.soft_keys
+            }
+        }
+        return .None
+    }
+    match g {
+        .PressKeys => s.global.press_keys
+        .TouchRing => s.global.touch_ring
+        .SoftKeys => s.global.soft_keys
+    }
+}
+
+pub fn effective_pressure_gamma(s: Settings, app_id: Option<str>) -> f64 {
+    if app_id is .Some(id) {
+        if find_app_index(s, id) is .Some(ix) {
+            if s.apps[ix].profile.pressure_gamma is .Some(v) { return v }
+        }
+    }
+    s.global.pressure_gamma ?? 1.0
+}
+
+pub fn has_own_pressure_gamma(s: Settings, app_id: Option<str>) -> bool {
+    if app_id is .Some(id) {
+        if find_app_index(s, id) is .Some(ix) {
+            return s.apps[ix].profile.pressure_gamma is .Some(_)
+        }
+        return false
+    }
+    s.global.pressure_gamma is .Some(_)
+}
+
+pub fn ring_default_for(device: DeviceSpec, key: str) -> Option<str> {
+    for i in 0..device.ring.modes.len() {
+        let m = device.ring.modes[i]
+        if eq_ignore_ascii_case(key, ring_cw_key(m.id)) {
+            return .Some(m.normal_value.clone())
+        }
+        if eq_ignore_ascii_case(key, ring_ccw_key(m.id)) {
+            return .Some(m.reverse_value.clone())
+        }
+    }
+    .None
+}
+
+pub fn effective_binding(s: Settings, device: DeviceSpec, app_id: Option<str>, key: str) -> str {
+    if app_id is .Some(id) {
+        if find_app_index(s, id) is .Some(ix) {
+            if own_binding(s.apps[ix].profile, key) is .Some(v) { return v }
+        }
+    }
+    if own_binding(s.global, key) is .Some(v) { return v }
+
+    // Legacy ring.cw / ring.ccw fallback for ring.scroll.cw / ring.scroll.ccw
+    if eq_ignore_ascii_case(key, "ring.scroll.cw") {
+        if app_id is .Some(id) {
+            if find_app_index(s, id) is .Some(ix) {
+                if own_binding(s.apps[ix].profile, "ring.cw") is .Some(v) { return v }
+            }
+        }
+        if own_binding(s.global, "ring.cw") is .Some(v) { return v }
+    }
+    if eq_ignore_ascii_case(key, "ring.scroll.ccw") {
+        if app_id is .Some(id) {
+            if find_app_index(s, id) is .Some(ix) {
+                if own_binding(s.apps[ix].profile, "ring.ccw") is .Some(v) { return v }
+            }
+        }
+        if own_binding(s.global, "ring.ccw") is .Some(v) { return v }
+    }
+
+    ring_default_for(device, key) ?? ""
+}
+
+pub fn is_binding_inherited(s: Settings, app_id: Option<str>, key: str) -> bool {
+    let .Some(id) = app_id else { return false }
+    let .Some(ix) = find_app_index(s, id) else { return true }
+    own_binding(s.apps[ix].profile, key) is .None
+}
+
+pub fn set_group_field(mut s: Settings, app_id: Option<str>, g: ControlGroup, value: Option<bool>) {
+    if app_id is .Some(id) {
+        let ix = match find_app_index(s, id) {
+            .Some(i) => i
+            .None => {
+                s.apps.push(AppProfileEntry { id: id.clone(), profile: Profile {} })
+                s.apps.len() - 1u64
+            }
+        }
+        match g {
+            .PressKeys => s.apps[ix].profile.press_keys = value
+            .TouchRing => s.apps[ix].profile.touch_ring = value
+            .SoftKeys => s.apps[ix].profile.soft_keys = value
+        }
+    } else {
+        match g {
+            .PressKeys => s.global.press_keys = value
+            .TouchRing => s.global.touch_ring = value
+            .SoftKeys => s.global.soft_keys = value
+        }
+    }
+}
+
+pub fn set_pressure_gamma(mut s: Settings, app_id: Option<str>, value: Option<f64>) {
+    if app_id is .Some(id) {
+        let ix = match find_app_index(s, id) {
+            .Some(i) => i
+            .None => {
+                s.apps.push(AppProfileEntry { id: id.clone(), profile: Profile {} })
+                s.apps.len() - 1u64
+            }
+        }
+        s.apps[ix].profile.pressure_gamma = value
+    } else {
+        s.global.pressure_gamma = value
+    }
+}
+
+priv fn set_profile_binding(mut bindings: Vec<BindingEntry>, key: str, value: Option<str>) {
+    let kept: Vec<BindingEntry> = []
+    let existing_key: Option<str> = .None
+    for i in 0..bindings.len() {
+        if eq_ignore_ascii_case(bindings[i].key, key) {
+            existing_key = .Some(bindings[i].key.clone())
+        } else {
+            kept.push(BindingEntry { key: bindings[i].key.clone(), value: bindings[i].value.clone() })
+        }
+    }
+    if value is .Some(v) {
+        kept.push(BindingEntry { key: existing_key ?? key.clone(), value: v.clone() })
+    }
+    bindings = move kept
+}
+
+pub fn set_binding(mut s: Settings, app_id: Option<str>, key: str, value: Option<str>) {
+    if app_id is .Some(id) {
+        let ix = match find_app_index(s, id) {
+            .Some(i) => i
+            .None => {
+                s.apps.push(AppProfileEntry { id: id.clone(), profile: Profile {} })
+                s.apps.len() - 1u64
+            }
+        }
+        set_profile_binding(mut s.apps[ix].profile.bindings, key, value)
+    } else {
+        set_profile_binding(mut s.global.bindings, key, value)
+    }
+}
+
+pub fn set_ring_direction(mut s: Settings, app_id: Option<str>, mode: RingModeSpec, dir: Option<RingDirection>) {
+    let cw_key = ring_cw_key(mode.id)
+    let ccw_key = ring_ccw_key(mode.id)
+    match dir {
+        .Some(.Normal) => {
+            set_binding(mut s, app_id, cw_key, .Some(mode.normal_value.clone()))
+            set_binding(mut s, app_id, ccw_key, .Some(mode.reverse_value.clone()))
+        }
+        .Some(.Reverse) => {
+            set_binding(mut s, app_id, cw_key, .Some(mode.reverse_value.clone()))
+            set_binding(mut s, app_id, ccw_key, .Some(mode.normal_value.clone()))
+        }
+        .None => {
+            set_binding(mut s, app_id, cw_key, .None)
+            set_binding(mut s, app_id, ccw_key, .None)
+        }
+    }
+}
+
+pub fn add_app_profile(mut s: Settings, id: str) {
+    if find_app_index(s, id) is .None {
+        s.apps.push(AppProfileEntry { id: id.clone(), profile: Profile {} })
+    }
+}
+
+pub fn remove_app_profile(mut s: Settings, id: str) {
+    let target = app_identity(id)
+    let kept: Vec<AppProfileEntry> = []
+    for i in 0..s.apps.len() {
+        if app_identity(s.apps[i].id) != target {
+            kept.push(clone_app_entry(s.apps[i]))
+        }
+    }
+    s.apps = move kept
+}
+
+pub fn clone_profile(p: Profile) -> Profile {
+    let bindings: Vec<BindingEntry> = []
+    for i in 0..p.bindings.len() {
+        bindings.push(BindingEntry { key: p.bindings[i].key.clone(), value: p.bindings[i].value.clone() })
+    }
+    Profile {
+        press_keys: p.press_keys,
+        soft_keys: p.soft_keys,
+        touch_ring: p.touch_ring,
+        pressure_gamma: p.pressure_gamma,
+        bindings,
+        has_soft_zones: p.has_soft_zones,
+        soft_zones: p.soft_zones,
+    }
+}
+
+pub fn clone_app_entry(e: AppProfileEntry) -> AppProfileEntry {
+    AppProfileEntry { id: e.id.clone(), profile: clone_profile(e.profile) }
+}
+
+pub fn clone_settings(s: Settings) -> Settings {
+    let apps: Vec<AppProfileEntry> = []
+    for i in 0..s.apps.len() {
+        apps.push(clone_app_entry(s.apps[i]))
+    }
+    Settings {
+        enabled: s.enabled,
+        global: clone_profile(s.global),
+        apps,
+    }
+}
+
+priv fn has_control_char(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32u8 || b == 127u8 { return true }
+    }
+    false
+}
+
+pub fn validate_action(action: str) -> Option<str> {
+    if action.len() > MAX_ACTION_BYTES || has_control_char(action) {
+        return .Some("Use OTD key names joined by + or a supported mouse/scroll action.")
+    }
+    let trimmed = action.trim()
+    if trimmed.is_empty() { return .None }
+    if is_pointer_action(trimmed) { return .None }
+    let parts = trimmed.split("+")
+    for i in 0..parts.len() {
+        let tok = parts[i].trim()
+        if tok.is_empty() {
+            return .Some("Use OTD key names joined by +.")
+        }
+        for j in 0..tok.len() {
+            let b = tok.byte(j)
+            let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+            if !ok {
+                return .Some("Action contains an invalid OTD key name.")
+            }
+        }
+    }
+    .None
+}
+
+pub fn validate_app_id(id: str) -> Option<str> {
+    let trimmed = id.trim()
+    if trimmed.is_empty() { return .Some("Choose an app or enter a window class.") }
+    if trimmed.len() > MAX_APP_ID_BYTES || has_control_char(trimmed) {
+        return .Some("Enter a window class of up to 200 bytes without control characters.")
+    }
+    .None
+}
+
+pub fn validate_settings(s: Settings) -> Option<str> {
+    if validate_profile(s.global, "global") is .Some(err) { return .Some(err) }
+    for i in 0..s.apps.len() {
+        if validate_app_id(s.apps[i].id) is .Some(err) { return .Some(err) }
+        for j in (i + 1u64)..s.apps.len() {
+            if app_identity(s.apps[i].id) == app_identity(s.apps[j].id) {
+                return .Some("Duplicate app class: ${s.apps[i].id}")
+            }
+        }
+        if validate_profile(s.apps[i].profile, "apps.${s.apps[i].id}") is .Some(err) {
+            return .Some(err)
+        }
+    }
+    .None
+}
+
+priv fn validate_profile(p: Profile, path: str) -> Option<str> {
+    if p.pressure_gamma is .Some(g) {
+        if g <= 0.0 || g > 10.0 {
+            return .Some("$path.pressureGamma must be positive")
+        }
+    }
+    if p.has_soft_zones {
+        if p.soft_zones.has_height_percent && (p.soft_zones.height_percent <= 0.0 || p.soft_zones.height_percent > 50.0) {
+            return .Some("$path.softZones.heightPercent must be positive")
+        }
+        if p.soft_zones.has_arm_pen_button && (p.soft_zones.arm_pen_button < 1 || p.soft_zones.arm_pen_button > 2) {
+            return .Some("$path.softZones.armPenButton must be 1 or 2")
+        }
+    }
+    for i in 0..p.bindings.len() {
+        if p.bindings[i].key.is_empty() || p.bindings[i].key.len() > MAX_BINDING_ID_BYTES || has_control_char(p.bindings[i].key) {
+            return .Some("$path.bindings contains an invalid control id")
+        }
+        if validate_action(p.bindings[i].value) is .Some(err) {
+            return .Some(err)
+        }
+    }
+    .None
+}
+
+priv fn parse_soft_zones(c: std.json.Cursor) -> SoftZones fails { std.json.Bad } {
+    let sz = SoftZones {}
+    if c.opt_bool("enabled")? is .Some(v) { sz.has_enabled = true; sz.enabled = v }
+    if c.opt_f64("heightPercent")? is .Some(v) { sz.has_height_percent = true; sz.height_percent = v }
+    if c.opt_i64("armPenButton")? is .Some(v) { sz.has_arm_pen_button = true; sz.arm_pen_button = v }
+    sz
+}
+
+priv fn parse_profile(c: std.json.Cursor) -> Profile fails { std.json.Bad } {
+    let p = Profile {}
+    p.press_keys = c.opt_bool("pressKeys")?
+    p.soft_keys = c.opt_bool("softKeys")?
+    p.touch_ring = c.opt_bool("touchRing")?
+    p.pressure_gamma = c.opt_f64("pressureGamma")?
+    if c.opt_field("softZones")? is .Some(szc) {
+        p.has_soft_zones = true
+        p.soft_zones = parse_soft_zones(szc)?
+    }
+    if c.opt_field("bindings")? is .Some(bc) {
+        let it = bc
+        while it.next_field()? is .Some(f) {
+            let val = f.value.as_str()?
+            let key_str = std.text.from_utf8_slice(f.key_raw) catch { _ => "" }
+            p.bindings.push(BindingEntry { key: key_str, value: val })
+        }
+    }
+    p
+}
+
+pub fn parse_settings_json(bytes: [u8]) -> Settings fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let enabled = c.bool_or("enabled", false)?
+    let global = if c.opt_field("global")? is .Some(gc) { parse_profile(gc)? } else { Profile {} }
+    let apps: Vec<AppProfileEntry> = []
+    if c.opt_field("apps")? is .Some(ac) {
+        let it = ac
+        while it.next_field()? is .Some(f) {
+            let app_str = std.text.from_utf8_slice(f.key_raw) catch { _ => "" }
+            apps.push(AppProfileEntry { id: app_str, profile: parse_profile(f.value)? })
+        }
+    }
+    Settings { enabled, global, apps }
+}
+
+priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34u8)
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 34u8 { out.push_str("\\\"") }
+        else if b == 92u8 { out.push_str("\\\\") }
+        else if b == 10u8 { out.push_str("\\n") }
+        else if b == 13u8 { out.push_str("\\r") }
+        else if b == 9u8 { out.push_str("\\t") }
+        else { out.push_byte(b) }
+    }
+    out.push_byte(34u8)
+}
+
+priv fn format_f64_clean(v: f64) -> str {
+    let scaled = (v * 100.0 + if v >= 0.0 { 0.5 } else { -0.5 }).to_i64()
+    let whole = scaled / 100
+    let frac = scaled - whole * 100
+    let afrac = if frac < 0 { -frac } else { frac }
+    if afrac == 0 { return "$whole" }
+    if afrac % 10 == 0 {
+        let d = afrac / 10
+        return "$whole.$d"
+    }
+    if afrac < 10 { return "$whole.0$afrac" }
+    "$whole.$afrac"
+}
+
+priv fn push_profile_json(mut out: std.bytes.Bytes, p: Profile, indent: str) {
+    out.push_str("{\n")
+    let first = true
+    if p.press_keys is .Some(v) {
+        out.push_str("$indent  \"pressKeys\": ")
+        out.push_str(if v { "true" } else { "false" })
+        first = false
+    }
+    if p.soft_keys is .Some(v) {
+        if !first { out.push_str(",\n") }
+        out.push_str("$indent  \"softKeys\": ")
+        out.push_str(if v { "true" } else { "false" })
+        first = false
+    }
+    if p.touch_ring is .Some(v) {
+        if !first { out.push_str(",\n") }
+        out.push_str("$indent  \"touchRing\": ")
+        out.push_str(if v { "true" } else { "false" })
+        first = false
+    }
+    if p.pressure_gamma is .Some(v) {
+        if !first { out.push_str(",\n") }
+        out.push_str("$indent  \"pressureGamma\": ")
+        out.push_str(format_f64_clean(v))
+        first = false
+    }
+    if p.has_soft_zones {
+        if !first { out.push_str(",\n") }
+        out.push_str("$indent  \"softZones\": {")
+        let sz_first = true
+        if p.soft_zones.has_enabled {
+            out.push_str("\"enabled\": ")
+            out.push_str(if p.soft_zones.enabled { "true" } else { "false" })
+            sz_first = false
+        }
+        if p.soft_zones.has_height_percent {
+            if !sz_first { out.push_str(", ") }
+            out.push_str("\"heightPercent\": ")
+            out.push_str(format_f64_clean(p.soft_zones.height_percent))
+            sz_first = false
+        }
+        if p.soft_zones.has_arm_pen_button {
+            if !sz_first { out.push_str(", ") }
+            out.push_str("\"armPenButton\": ")
+            out.push_i64(p.soft_zones.arm_pen_button)
+        }
+        out.push_str("}")
+        first = false
+    }
+    if !p.bindings.is_empty() {
+        if !first { out.push_str(",\n") }
+        out.push_str("$indent  \"bindings\": {\n")
+        for i in 0..p.bindings.len() {
+            if i > 0u64 { out.push_str(",\n") }
+            out.push_str("$indent    ")
+            push_json_str(mut out, p.bindings[i].key)
+            out.push_str(": ")
+            push_json_str(mut out, p.bindings[i].value)
+        }
+        out.push_str("\n$indent  }")
+        first = false
+    }
+    if !first { out.push_str("\n") }
+    out.push_str("$indent}")
+}
+
+pub fn serialize_settings_json(s: Settings) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("{\n  \"enabled\": ")
+    out.push_str(if s.enabled { "true" } else { "false" })
+    out.push_str(",\n  \"global\": ")
+    push_profile_json(mut out, s.global, "  ")
+    out.push_str(",\n  \"apps\": {")
+    if !s.apps.is_empty() {
+        out.push_str("\n")
+        for i in 0..s.apps.len() {
+            if i > 0u64 { out.push_str(",\n") }
+            out.push_str("    ")
+            push_json_str(mut out, s.apps[i].id)
+            out.push_str(": ")
+            push_profile_json(mut out, s.apps[i].profile, "    ")
+        }
+        out.push_str("\n  ")
+    }
+    out.push_str("}\n}\n")
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "{}\n" }
+}
+
+pub fn revision_for(bytes: [u8]) -> str {
+    let digest = std.hash.blake3(bytes)
+    let hex = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    for i in 0..32u64 {
+        let b = digest[i].to_u64()
+        out.push_byte(hex.byte(b >> 4u64))
+        out.push_byte(hex.byte(b & 15u64))
+    }
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "" }
+}
+
+pub fn settings_path_for(device: DeviceSpec) -> str needs { std.sys.Env } {
+    let os = std.os.target_os()
+    if os == 2u8 {
+        // Windows: %APPDATA%\<configDirName>\settings.json
+        let appdata = match std.sys.Env.var_non_empty("APPDATA") {
+            .Some(v) => v
+            .None => match std.sys.Env.var_non_empty("USERPROFILE") {
+                .Some(h) => "$h\\AppData\\Roaming"
+                .None => "."
+            }
+        }
+        return "$appdata\\${device.config_dir_name}\\settings.json"
+    }
+    if os == 1u8 {
+        // macOS: ~/Library/Application Support/<configDirName>/settings.json
+        let home = std.sys.Env.var_non_empty("HOME") ?? "."
+        return "$home/Library/Application Support/${device.config_dir_name}/settings.json"
+    }
+    // Linux / BSD: ${XDG_CONFIG_HOME:-$HOME/.config}/<configDirName>/settings.json
+    let config_home = match std.sys.Env.var_non_empty("XDG_CONFIG_HOME") {
+        .Some(v) => v
+        .None => match std.sys.Env.var_non_empty("HOME") {
+            .Some(h) => "$h/.config"
+            .None => ".config"
+        }
+    }
+    "$config_home/${device.config_dir_name}/settings.json"
+}
+
+pub fn load_settings_at(path: str) -> Result<SettingsVersion, str> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded(path, MAX_SETTINGS_BYTES) catch {
+        e => {
+            if e.kind is .NotFound {
+                let def = default_settings()
+                return .Ok(SettingsVersion { settings: def, revision: "" })
+            }
+            return .Err("Could not read settings: ${e.kind.message()}")
+        }
+    }
+    let rev = revision_for(raw.view_of())
+    let parsed = parse_settings_json(raw.view_of()) catch {
+        e => return .Err("Invalid settings JSON: ${e.format()}")
+    }
+    if validate_settings(parsed) is .Some(err) {
+        return .Err(err)
+    }
+    .Ok(SettingsVersion { settings: parsed, revision: rev })
+}
+
+pub fn save_settings_at(path: str, s: Settings, expected_revision: str) -> Result<SettingsVersion, str> needs { std.sys.Fs } {
+    if validate_settings(s) is .Some(err) {
+        return .Err(err)
+    }
+    let encoded = serialize_settings_json(s)
+    if encoded.len() > MAX_SETTINGS_BYTES {
+        return .Err("Settings file exceeds maximum size.")
+    }
+    let parent = std.path.parent(path) catch { _ => "" }
+    if !parent.is_empty() {
+        std.sys.Fs.make_dir_all(parent) catch {
+            e => return .Err("Could not create settings directory: ${e.kind.message()}")
+        }
+    }
+    let lock_path = "$path.lock"
+    let lock = std.sys.Fs.lock_path(lock_path, .Exclusive) catch {
+        e => return .Err("Could not lock settings file: ${e.kind.message()}")
+    }
+    defer lock.release()
+
+    let current_rev = try {
+        let bytes = std.sys.Fs.read_regular_bounded(path, MAX_SETTINGS_BYTES)?
+        revision_for(bytes.view_of())
+    } catch {
+        e => {
+            if e.kind is .NotFound { "" }
+            else { return .Err("Could not verify settings revision: ${e.kind.message()}") }
+        }
+    }
+    if current_rev != expected_revision {
+        return .Err("Settings changed on disk (stale revision). Reload or resolve conflicts.")
+    }
+    let enc_bytes = std.bytes.of_str(encoded)
+    std.sys.Fs.write_atomic(path, enc_bytes.view_of()) catch {
+        e => return .Err("Could not save settings: ${e.kind.message()}")
+    }
+    let new_rev = revision_for(enc_bytes.view_of())
+    .Ok(SettingsVersion { settings: clone_settings(s), revision: new_rev })
+}

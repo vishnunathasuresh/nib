@@ -7,6 +7,7 @@ namespace Hs610Controls;
 internal sealed class Hs610ControlsEngine : IDisposable
 {
     private const int DefaultRingPositions = 12;
+    private const int MaxRelativeWheelBurst = 64;
     private const uint DefaultMaxPressure = 8191;
     private const uint DefaultMaxX = 50800;
     private const uint DefaultMaxY = 31750;
@@ -14,14 +15,15 @@ internal sealed class Hs610ControlsEngine : IDisposable
     private readonly object _sync = new();
     private readonly IInputSink _input;
     private readonly IRingModeNotifier _ringModeNotifier;
-    private readonly HeldAction[] _express = CreateHeldActions(BindingKeys.ExpressCount);
-    private readonly HeldAction[] _pen = CreateHeldActions(BindingKeys.PenCount);
+    private readonly List<HeldAction> _express = [];
+    private readonly List<HeldAction> _pen = [];
+    private readonly List<int?> _ringPositions = [];
 
+    private TabletReference? _tablet;
     private ConfigSnapshot _config = ConfigSnapshot.Disabled;
     private FocusInfo _focus = new(null, null);
     private EffectiveSettings _settings = ConfigSnapshot.Disabled.Resolve(new(null, null));
     private Dictionary<string, InputAction?> _actions = new(StringComparer.OrdinalIgnoreCase);
-    private int? _ringPosition;
     private RingMode _ringMode = RingMode.CanvasZoom;
     private bool _ringCenterDown;
     private int _softZone = -1;
@@ -29,6 +31,7 @@ internal sealed class Hs610ControlsEngine : IDisposable
     private uint _maxX = DefaultMaxX;
     private uint _maxY = DefaultMaxY;
     private int _ringPositionCount = DefaultRingPositions;
+    private int _penButtonCount = BindingKeys.PenCount;
     private bool _disposed;
 
     public Hs610ControlsEngine(IInputSink input, IRingModeNotifier? ringModeNotifier = null)
@@ -48,14 +51,33 @@ internal sealed class Hs610ControlsEngine : IDisposable
 
     public void SetTablet(TabletReference? tablet)
     {
+        if (ReferenceEquals(_tablet, tablet))
+            return;
+
         lock (_sync)
         {
-            if (tablet?.Properties.Specifications is not { } specifications)
+            if (ReferenceEquals(_tablet, tablet))
                 return;
 
-            _maxPressure = specifications.Pen.MaxPressure > 0 ? specifications.Pen.MaxPressure : DefaultMaxPressure;
-            _maxX = specifications.Digitizer.MaxX > 0 ? (uint)specifications.Digitizer.MaxX : DefaultMaxX;
-            _maxY = specifications.Digitizer.MaxY > 0 ? (uint)specifications.Digitizer.MaxY : DefaultMaxY;
+            _tablet = tablet;
+            _maxPressure = DefaultMaxPressure;
+            _maxX = DefaultMaxX;
+            _maxY = DefaultMaxY;
+            _ringPositionCount = DefaultRingPositions;
+            _penButtonCount = BindingKeys.PenCount;
+            _ringPositions.Clear();
+
+            if (tablet?.Properties?.Specifications is not { } specifications)
+                return;
+
+            _maxPressure = specifications.Pen?.MaxPressure > 0 ? specifications.Pen.MaxPressure : DefaultMaxPressure;
+            _maxX = specifications.Digitizer?.MaxX > 0 ? (uint)specifications.Digitizer.MaxX : DefaultMaxX;
+            _maxY = specifications.Digitizer?.MaxY > 0 ? (uint)specifications.Digitizer.MaxY : DefaultMaxY;
+
+            var specPenButtons = specifications.Pen?.ButtonCount ?? 0;
+            if (specPenButtons > 0)
+                _penButtonCount = checked((int)specPenButtons);
+
             if (specifications.Wheels is { Count: > 0 } && specifications.Wheels[0].AbsoluteWheelMax is { } max)
                 _ringPositionCount = checked((int)max + 1);
         }
@@ -74,7 +96,7 @@ internal sealed class Hs610ControlsEngine : IDisposable
             _focus = focus;
             _settings = config.Resolve(focus);
             _actions = ResolveActions(_settings);
-            _ringPosition = null;
+            _ringPositions.Clear();
             _softZone = -1;
         }
     }
@@ -91,7 +113,7 @@ internal sealed class Hs610ControlsEngine : IDisposable
                 _focus = focus;
                 _settings = config.Resolve(focus);
                 _actions = ResolveActions(_settings);
-                _ringPosition = null;
+                _ringPositions.Clear();
                 _softZone = -1;
             }
 
@@ -101,14 +123,14 @@ internal sealed class Hs610ControlsEngine : IDisposable
             if (!_settings.Enabled)
             {
                 ReleaseAllLocked();
-                _ringPosition = null;
+                _ringPositions.Clear();
                 return;
             }
 
             if (report is OutOfRangeReport)
             {
                 ReleaseAllLocked();
-                _ringPosition = null;
+                _ringPositions.Clear();
                 _softZone = -1;
                 return;
             }
@@ -119,6 +141,8 @@ internal sealed class Hs610ControlsEngine : IDisposable
                 ProcessAuxLocked(auxReport);
             if (report is IAbsoluteWheelReport absoluteWheelReport)
                 ProcessAbsoluteWheelLocked(absoluteWheelReport);
+            if (report is IRelativeWheelReport relativeWheelReport)
+                ProcessRelativeWheelLocked(relativeWheelReport);
         }
     }
 
@@ -140,12 +164,16 @@ internal sealed class Hs610ControlsEngine : IDisposable
 
         var buttons = report.PenButtons ?? [];
         var copy = (bool[])buttons.Clone();
-        for (var index = 0; index < Math.Min(BindingKeys.PenCount, buttons.Length); index++)
+        for (var index = 0; index < buttons.Length; index++)
         {
-            HandleHeldLocked(_pen[index], buttons[index], ActionFor(BindingKeys.Pen(index)));
-            // HS610's official configuration exposes two pen switches. The
-            // parser may carry a third bit; leave it untouched rather than
-            // guessing whether a future firmware uses it.
+            var key = BindingKeys.Pen(index);
+            // Respect the tablet specification's pen button count (e.g. HS610 exposes
+            // two official switches while its parser may carry a third bit). If a user
+            // explicitly configures pen.N beyond that count, still handle it.
+            if (index >= _penButtonCount && !_settings.Bindings.ContainsKey(key))
+                continue;
+
+            HandleHeldLocked(EnsureHeldAction(_pen, index), buttons[index], ActionFor(key));
             copy[index] = false;
         }
         report.PenButtons = copy;
@@ -158,9 +186,9 @@ internal sealed class Hs610ControlsEngine : IDisposable
 
         var buttons = report.AuxButtons ?? [];
         var copy = (bool[])buttons.Clone();
-        for (var index = 0; index < Math.Min(BindingKeys.ExpressCount, buttons.Length); index++)
+        for (var index = 0; index < buttons.Length; index++)
         {
-            HandleHeldLocked(_express[index], buttons[index], ActionFor(BindingKeys.Express(index)));
+            HandleHeldLocked(EnsureHeldAction(_express, index), buttons[index], ActionFor(BindingKeys.Express(index)));
             copy[index] = false;
         }
         report.AuxButtons = copy;
@@ -168,10 +196,11 @@ internal sealed class Hs610ControlsEngine : IDisposable
 
     private void ProcessWheelButtonLocked(IWheelButtonReport report)
     {
-        if (report.WheelButtons.Length == 0 || report.WheelButtons[0].Length == 0)
+        if (report.WheelButtons is not { Length: > 0 } wheelButtons
+            || wheelButtons[0] is not { Length: > 0 } firstWheel)
             return;
 
-        var source = report.WheelButtons[0][0];
+        var source = firstWheel[0];
         var pressed = source && !_ringCenterDown;
         _ringCenterDown = source;
 
@@ -181,41 +210,71 @@ internal sealed class Hs610ControlsEngine : IDisposable
         if (pressed)
         {
             _ringMode = _ringMode.Next();
-            _ringPosition = null;
+            _ringPositions.Clear();
             _ringModeNotifier.Notify(_ringMode);
         }
-        var copy = report.WheelButtons.Select(buttons => (bool[])buttons.Clone()).ToArray();
+        var copy = wheelButtons
+            .Select(buttons => buttons == null ? [] : (bool[])buttons.Clone())
+            .ToArray();
         copy[0][0] = false;
         report.WheelButtons = copy;
     }
 
     private void ProcessAbsoluteWheelLocked(IAbsoluteWheelReport report)
     {
-        if (!_settings.TouchRing || report.AnalogPositions.Length == 0)
+        if (!_settings.TouchRing || report.AnalogPositions is not { Length: > 0 } positions)
             return;
 
-        var source = report.AnalogPositions[0];
-        if (source is { } current)
+        var copy = (uint?[])positions.Clone();
+        for (var index = 0; index < positions.Length; index++)
         {
-            var currentPosition = (int)current;
-            if (_ringPosition is { } previous)
-                EmitRingDeltaLocked(previous, currentPosition);
-            _ringPosition = currentPosition;
-        }
-        else
-        {
-            // Null is the 0xF0 touch-lift/idle state in the official parser.
-            _ringPosition = null;
+            var previous = index < _ringPositions.Count ? _ringPositions[index] : null;
+            if (positions[index] is { } current)
+            {
+                var currentPosition = (int)current;
+                if (previous is { } prev)
+                    EmitRingDeltaLocked(prev, currentPosition, PositionCountForWheelLocked(index));
+                SetRingPositionLocked(index, currentPosition);
+            }
+            else
+            {
+                // Null is the touch-lift/idle state (e.g. 0xF0 on HS610).
+                SetRingPositionLocked(index, null);
+            }
+
+            copy[index] = null;
         }
 
-        var copy = (uint?[])report.AnalogPositions.Clone();
-        copy[0] = null;
         report.AnalogPositions = copy;
     }
 
-    private void EmitRingDeltaLocked(int previous, int current)
+    private void ProcessRelativeWheelLocked(IRelativeWheelReport report)
     {
-        var count = Math.Max(2, _ringPositionCount);
+        if (!_settings.TouchRing || report.AnalogDeltas is not { Length: > 0 } deltas)
+            return;
+
+        var copy = (int[])deltas.Clone();
+        for (var index = 0; index < deltas.Length; index++)
+        {
+            var rawDelta = deltas[index];
+            if (rawDelta != 0)
+            {
+                // Standard relative wheel convention: positive = clockwise, negative = counter-clockwise.
+                var direction = rawDelta > 0 ? RingDirection.Clockwise : RingDirection.CounterClockwise;
+                var steps = (int)Math.Min(Math.Abs((long)rawDelta), MaxRelativeWheelBurst);
+                for (var step = 0; step < steps; step++)
+                    PulseLocked(ActionFor(_ringMode.BindingKey(direction)));
+            }
+
+            copy[index] = 0;
+        }
+
+        report.AnalogDeltas = copy;
+    }
+
+    private void EmitRingDeltaLocked(int previous, int current, int positionCount)
+    {
+        var count = Math.Max(2, positionCount);
         previous = Mod(previous, count);
         current = Mod(current, count);
         var clockwiseSteps = Mod(previous - current, count);
@@ -235,11 +294,26 @@ internal sealed class Hs610ControlsEngine : IDisposable
             PulseLocked(ActionFor(_ringMode.BindingKey(direction)));
     }
 
+    private int PositionCountForWheelLocked(int wheelIndex)
+    {
+        var wheels = _tablet?.Properties?.Specifications?.Wheels;
+        if (wheels != null && wheelIndex < wheels.Count && wheels[wheelIndex].AbsoluteWheelMax is { } max)
+            return checked((int)max + 1);
+        return _ringPositionCount;
+    }
+
+    private void SetRingPositionLocked(int wheelIndex, int? position)
+    {
+        while (_ringPositions.Count <= wheelIndex)
+            _ringPositions.Add(null);
+        _ringPositions[wheelIndex] = position;
+    }
+
     private void ProcessSoftZoneLocked(ITabletReport report, uint pressure)
     {
         var buttons = report.PenButtons ?? [];
         var armIndex = _settings.SoftZones.ArmPenButton - 1;
-        var armed = pressure == 0 && armIndex < buttons.Length && buttons[armIndex];
+        var armed = pressure == 0 && armIndex >= 0 && armIndex < buttons.Length && buttons[armIndex];
         var nextZone = -1;
         if (armed && _maxX > 0 && _maxY > 0)
         {
@@ -326,7 +400,12 @@ internal sealed class Hs610ControlsEngine : IDisposable
             throw new ObjectDisposedException(nameof(Hs610ControlsEngine));
     }
 
-    private static HeldAction[] CreateHeldActions(int count) => Enumerable.Range(0, count).Select(_ => new HeldAction()).ToArray();
+    private static HeldAction EnsureHeldAction(List<HeldAction> states, int index)
+    {
+        while (states.Count <= index)
+            states.Add(new HeldAction());
+        return states[index];
+    }
 
     private static int Mod(int value, int modulus)
     {

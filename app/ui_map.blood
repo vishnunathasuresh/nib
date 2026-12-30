@@ -1,0 +1,406 @@
+namespace tablet_controls
+
+priv fn format_f64_2(v: f64) -> str {
+    let scaled = (v * 100.0 + if v >= 0.0 { 0.5 } else { -0.5 }).to_i64()
+    let whole = scaled / 100
+    let frac = scaled - whole * 100
+    let afrac = if frac < 0 { -frac } else { frac }
+    if afrac < 10 { "$whole.0$afrac" } else { "$whole.$afrac" }
+}
+
+pub fn draw_ring_editor(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
+    if !device.caps.touch_ring || device.ring.modes.is_empty() { return }
+    let mode_ix = if s.active_ring_mode_ix < device.ring.modes.len() { s.active_ring_mode_ix } else { 0u64 }
+    let selected = device.ring.modes[mode_ix]
+    let cw_key = ring_cw_key(selected.id)
+    let ccw_key = ring_ccw_key(selected.id)
+    let cw_val = effective_binding(s.draft, device, s.active_profile, cw_key)
+    let ccw_val = effective_binding(s.draft, device, s.active_profile, ccw_key)
+
+    let is_normal = eq_ignore_ascii_case(cw_val, selected.normal_value) && eq_ignore_ascii_case(ccw_val, selected.reverse_value)
+    let is_reverse = eq_ignore_ascii_case(cw_val, selected.reverse_value) && eq_ignore_ascii_case(ccw_val, selected.normal_value)
+
+    let ccw_label = if eq_ignore_ascii_case(ccw_val, selected.normal_value) {
+        selected.normal_label.clone()
+    } else if eq_ignore_ascii_case(ccw_val, selected.reverse_value) {
+        selected.reverse_label.clone()
+    } else {
+        action_label(ccw_val)
+    }
+
+    let has_override = !is_binding_inherited(s.draft, s.active_profile, cw_key) || !is_binding_inherited(s.draft, s.active_profile, ccw_key)
+
+    let panel_st = v.style(ui.Style {
+        bg: .Some(c_bg()),
+        pad: ui.Insets.xy(0.0, 12.0),
+    })
+    let seg_bg = v.style(ui.Style {
+        bg: .Some(c_muted()),
+        radius: 6.0,
+        pad: ui.Insets.all(2.0),
+    })
+    let h2_st = v.style(style_text(c_fg(), font_h2()))
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+    let bold_st = v.style(style_text(c_fg(), font_small_semi()))
+
+    v.col("ring_editor_wrap", ui.Box { w: .Fill }) { mut v =>
+        v.rect("ring_top_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+        v.col("ring_editor", ui.Box { gap: 10.0, style: panel_st }) { mut v =>
+        v.row("ring_hdr", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            v.row("ring_left", ui.Box { w: .Hug, align: .Center, gap: 12.0 }) { mut v =>
+                v.text("ring_title", "Ring modes", h2_st)
+                v.row("ring_tabs", ui.Box { w: .Hug, gap: 2.0, style: seg_bg }) { mut v =>
+                    for i in 0..device.ring.modes.len() {
+                        let m = device.ring.modes[i]
+                        let active = i == mode_ix
+                        let tab_st = v.style(ui.Style {
+                            bg: .Some(if active { c_surface() } else { ui.Color.clear() }),
+                            hover_bg: .Some(if active { c_surface() } else { c_secondary() }),
+                            border: .Some(if active { c_border() } else { ui.Color.clear() }),
+                            border_w: 1.0,
+                            color: .Some(if active { c_primary() } else { c_muted_fg() }),
+                            hover_color: .Some(if active { c_primary() } else { c_fg() }),
+                            pressed_color: .Some(c_primary()),
+                            radius: 5.0,
+                            pad: ui.Insets.xy(10.0, 5.0),
+                            font: font_small_semi(),
+                            animate: true,
+                            inherit_hover: true,
+                        })
+                        v.button_styled("rmode_$i", m.label, tab_st, Msg.SelectRingMode { ix: i })
+                    }
+                }
+            }
+            if !device.ring.center_hint.is_empty() {
+                v.text("ring_hint", device.ring.center_hint, muted_st)
+            }
+        }
+        v.row("ring_dir_row", ui.Box { align: .Center, gap: 20.0 }) { mut v =>
+            v.row("cw_grp", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                draw_icon(mut v, "cw_ico", s.icons.rotate_right_muted, 14.0)
+                v.text("cw_lbl", "Clockwise", muted_st)
+                v.button_styled("cw_norm", selected.normal_label, v.style(style_btn_outline(is_normal)), Msg.SetRingDir { dir: .Some(.Normal) })
+                v.button_styled("cw_rev", selected.reverse_label, v.style(style_btn_outline(is_reverse)), Msg.SetRingDir { dir: .Some(.Reverse) })
+                if has_override && s.active_profile is .Some(_) {
+                    v.button_styled("cw_rst", "Use All apps", v.style(style_btn_ghost(false)), Msg.SetRingDir { dir: .None })
+                }
+            }
+            v.row("ccw_grp", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                draw_icon(mut v, "ccw_ico", s.icons.rotate_left_muted, 14.0)
+                v.text("ccw_lbl", "Counterclockwise", muted_st)
+                v.text("ccw_val", ccw_label, bold_st)
+            }
+        }
+        }
+        v.rect("ring_bot_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+    }
+}
+
+priv fn draw_binding_card(
+    mut v: ui.View<Msg>,
+    key: str,
+    ctrl: ControlSpec,
+    group: ControlGroup,
+    value: str,
+    selected: bool,
+    align_right: bool,
+) {
+    let display = if group is .SoftKeys && value.is_empty() { "None" } else { action_label(value) }
+    let card_st = v.style(ui.Style {
+        bg: .Some(if selected { c_accent() } else { ui.Color.clear() }),
+        hover_bg: .Some(c_accent()),
+        pressed_bg: .Some(c_accent()),
+        radius: 5.0,
+        pad: ui.Insets.xy(8.0, 3.0),
+        animate: true,
+        inherit_hover: true,
+    })
+    let val_st = v.style(ui.Style {
+        color: .Some(if selected { c_primary() } else { c_fg() }),
+        hover_color: .Some(c_primary()),
+        pressed_color: .Some(c_primary()),
+        font: if selected { font_small_semi() } else { font_xs() },
+        inherit_hover: true,
+    })
+    v.row(key, ui.Box {
+        w: .Hug,
+        h: .Fixed { pt: 26.0 },
+        align: .Center,
+        justify: if align_right { .End } else { .Start },
+        style: card_st,
+    }) { mut v =>
+        v.on_click(Msg.OpenBinding { id: ctrl.id.clone(), label: ctrl.label.clone(), mark: ctrl.mark.clone(), group })
+        v.text("v", display, val_st)
+    }
+}
+
+pub fn draw_tablet_stage(s: AppState, device: DeviceSpec, is_soft: bool, mut v: ui.View<Msg>) {
+    // Scale the 986x566 reference scene neatly to fit the main workspace (~820x470)
+    let scale: f32 = if is_soft { 0.66 } else { 0.84 }
+    let sw = device.assets.tablet_scene_width * scale
+    let sh = device.assets.tablet_scene_height * scale
+    let photo_shift = if is_soft { -60.0 * scale } else { 0.0 }
+    let tx = device.assets.tablet_offset_x * scale + photo_shift
+    let ty = device.assets.tablet_offset_y * scale
+    let tw = device.assets.tablet_width * scale
+    let th = device.assets.tablet_height * scale
+
+    let zone_on = s.draft.global.has_soft_zones && s.draft.global.soft_zones.enabled
+    let zone_h_pct = if s.draft.global.has_soft_zones && s.draft.global.soft_zones.has_height_percent {
+        let h = s.draft.global.soft_zones.height_percent
+        if h < 1.0 { 1.0 } else if h > 20.0 { 20.0 } else { h }
+    } else {
+        6.0
+    }
+
+    let stage_surface = v.style(ui.Style {
+        bg: .Some(c_bg()),
+        pad: ui.Insets.xy(8.0, 8.0),
+    })
+
+    v.col("tablet_stage_wrap", ui.Box { align: .Center, style: stage_surface }) { mut v =>
+        v.stack("tablet_scene", ui.Box { w: .Fixed { pt: sw }, h: .Fixed { pt: sh } }) { mut v =>
+            // 1. Tablet product image
+            if !s.tablet_img.is_none() {
+                v.row("photo_pos", ui.Box {
+                    w: .Fixed { pt: sw },
+                    h: .Fixed { pt: sh },
+                    pad: ui.Insets { left: tx, top: ty, right: 0.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.image("tablet_photo", ui.Size { w: tw, h: th }, s.tablet_img)
+                }
+            } else {
+                // Fallback vector tablet silhouette if image asset wasn't found
+                let body_st = v.style(ui.Style {
+                    bg: .Some(ui.Color.srgb(30u8, 29u8, 27u8, 1.0)),
+                    border: .Some(c_fg()),
+                    border_w: 2.0,
+                    radius: 18.0,
+                })
+                v.row("photo_fb", ui.Box {
+                    w: .Fixed { pt: sw },
+                    h: .Fixed { pt: sh },
+                    pad: ui.Insets { left: tx, top: ty, right: 0.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.rect("tablet_body", ui.Box { w: .Fixed { pt: tw }, h: .Fixed { pt: th }, style: body_st })
+                }
+            }
+
+            // 2. Soft-zone translucent overlay band (Soft keys tab when pen zones enabled)
+            if is_soft && zone_on && device.soft_bounds.width > 0.0 {
+                let bx = tx + device.soft_bounds.x * scale
+                let by = ty + device.soft_bounds.y * scale
+                let bw = device.soft_bounds.width * scale
+                let bh = device.soft_bounds.height * (zone_h_pct.to_f32() / 100.0) * scale
+                let band_st = v.style(ui.Style {
+                    bg: .Some(c_soft_band_fill()),
+                    border: .Some(c_soft_band_border()),
+                    border_w: 1.0,
+                    radius: 3.0,
+                    animate: true,
+                    fade_enter: true,
+                    fade_exit: true,
+                })
+                v.row("soft_band_pos", ui.Box {
+                    w: .Fixed { pt: sw },
+                    h: .Fixed { pt: sh },
+                    pad: ui.Insets { left: bx, top: by, right: 0.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.rect("soft_band", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: bh }, style: band_st })
+                }
+            }
+
+            // 3. Canvas overlay for leader polylines, ring center indicator, and hotspot markers
+            v.canvas_static("leaders_canvas", ui.Size { w: sw, h: sh }) { mut c =>
+                let line_st = ui.canvas.StrokeStyle { width: 1.0, ink: c_leader(), caps: ui.CAP_ROUND }
+                let dot_st = ui.canvas.StrokeStyle { width: 2.0, ink: c_hotspot_border(), caps: ui.CAP_ROUND }
+                if !is_soft {
+                    for i in 0..device.express.len() {
+                        let k = device.express[i]
+                        let cy = (if i < 6u64 { 58.0 + i.to_f32() * 31.0 } else { 336.0 + (i - 6u64).to_f32() * 31.0 }) * scale
+                        let bend = (144.0 + (i % 2u64).to_f32() * 43.0) * scale
+                        let kx = tx + k.x * scale
+                        let ky = ty + k.y * scale
+                        let x0 = 122.0 * scale
+                        c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(bend, cy), line_st)
+                        c.line(ui.canvas.Pt.new(bend, cy), ui.canvas.Pt.new(kx - 9.0 * scale, ky), line_st)
+                        c.line(ui.canvas.Pt.new(kx - 9.0 * scale, ky), ui.canvas.Pt.new(kx, ky), line_st)
+                        c.arc(ui.canvas.Pt.new(kx, ky), 4.0, 0.0, 6.283, dot_st)
+                    }
+                    if device.caps.touch_ring {
+                        let rcx = tx + device.ring.center_x * scale
+                        let rcy = ty + device.ring.center_y * scale
+                        c.arc(ui.canvas.Pt.new(rcx, rcy), 7.0, 0.0, 6.283, dot_st)
+                    }
+                } else {
+                    for i in 0..device.soft.len() {
+                        let k = device.soft[i]
+                        let kx = tx + k.x * scale
+                        let ky = ty + k.y * scale
+                        c.arc(ui.canvas.Pt.new(kx, ky), 7.5, 0.0, 6.283, dot_st)
+                    }
+                }
+            }
+
+            // 4. Interactive Express key callout labels on the left margin (borderless, right-aligned)
+            if !is_soft {
+                for i in 0..device.express.len() {
+                    let k = device.express[i]
+                    let cy = (if i < 6u64 { 58.0 + i.to_f32() * 31.0 } else { 336.0 + (i - 6u64).to_f32() * 31.0 }) * scale
+                    let card_y = cy - 13.0
+                    let val = effective_binding(s.draft, device, s.active_profile, k.id)
+                    let is_sel = s.binding_editor.open && eq_ignore_ascii_case(s.binding_editor.control_id, k.id)
+                    v.row("ecard_pos_$i", ui.Box {
+                        w: .Fixed { pt: 118.0 * scale },
+                        h: .Fixed { pt: sh },
+                        align: .Start,
+                        justify: .End,
+                        pad: ui.Insets { left: 0.0, top: card_y, right: 0.0, bottom: 0.0, specified: true },
+                    }) { mut v =>
+                        draw_binding_card(mut v, "ecard_$i", k, .PressKeys, val, is_sel, true)
+                    }
+                }
+            }
+
+            // 5. Clickable hotspots directly on the tablet photo
+            let h_list = if is_soft { device.soft } else { device.express }
+            let h_group = if is_soft { ControlGroup.SoftKeys } else { ControlGroup.PressKeys }
+            for i in 0..h_list.len() {
+                let k = h_list[i]
+                let kx = tx + k.x * scale - 9.0
+                let ky = ty + k.y * scale - 9.0
+                let is_sel = s.binding_editor.open && eq_ignore_ascii_case(s.binding_editor.control_id, k.id)
+                let h_st = v.style(ui.Style {
+                    bg: .Some(if is_sel { c_hotspot_hover() } else { c_hotspot_bg() }),
+                    hover_bg: .Some(c_hotspot_hover()),
+                    pressed_bg: .Some(c_primary()),
+                    border: .Some(if is_sel { c_primary_fg() } else { c_hotspot_border() }),
+                    hover_border: .Some(c_primary_fg()),
+                    pressed_border: .Some(c_primary_fg()),
+                    border_w: 1.0,
+                    radius: 9.0,
+                    animate: true,
+                    inherit_hover: true,
+                })
+                v.row("hspot_pos_$i", ui.Box {
+                    w: .Fixed { pt: sw },
+                    h: .Fixed { pt: sh },
+                    pad: ui.Insets { left: kx, top: ky, right: 0.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.row("hspot_$i", ui.Box {
+                        w: .Fixed { pt: 18.0 },
+                        h: .Fixed { pt: 18.0 },
+                        align: .Center,
+                        justify: .Center,
+                        style: h_st,
+                    }) { mut v =>
+                        v.on_click(Msg.OpenBinding { id: k.id.clone(), label: k.label.clone(), mark: k.mark.clone(), group: h_group })
+                        if is_soft {
+                            v.text("hl", k.mark, v.style(style_text(c_primary_fg(), ui.Font { size_pt: 9.0, face: ui.FACE_SEMIBOLD, tabular_digits: true })))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_pen_stage(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
+    let scale: f32 = 0.82
+    let sw = device.assets.pen_scene_width * scale
+    let sh = device.assets.pen_scene_height * scale
+    let px = device.assets.pen_offset_x * scale
+    let py = device.assets.pen_offset_y * scale
+    let pw = device.assets.pen_width * scale
+    let ph = device.assets.pen_height * scale
+
+    v.stack("pen_scene", ui.Box { w: .Fixed { pt: sw }, h: .Fixed { pt: sh } }) { mut v =>
+        if !s.pen_img.is_none() {
+            v.row("pen_photo_pos", ui.Box {
+                w: .Fixed { pt: sw },
+                h: .Fixed { pt: sh },
+                pad: ui.Insets { left: px, top: py, right: 0.0, bottom: 0.0, specified: true },
+            }) { mut v =>
+                v.image("pen_photo", ui.Size { w: pw, h: ph }, s.pen_img)
+            }
+        }
+        v.canvas_static("pen_leaders", ui.Size { w: sw, h: sh }) { mut c =>
+            let line_st = ui.canvas.StrokeStyle { width: 1.0, ink: c_leader(), caps: ui.CAP_ROUND }
+            let dot_st = ui.canvas.StrokeStyle { width: 2.0, ink: c_hotspot_border(), caps: ui.CAP_ROUND }
+            for i in 0..device.pen.len() {
+                let k = device.pen[i]
+                let kx = px + k.x * scale
+                let ky = py + k.y * scale
+                let cy = (315.0 - i.to_f32() * 65.0) * scale
+                c.line(ui.canvas.Pt.new(kx, ky), ui.canvas.Pt.new(113.0 * scale, cy), line_st)
+                c.line(ui.canvas.Pt.new(113.0 * scale, cy), ui.canvas.Pt.new(135.0 * scale, cy), line_st)
+                c.arc(ui.canvas.Pt.new(kx, ky), 4.0, 0.0, 6.283, dot_st)
+            }
+        }
+        for i in 0..device.pen.len() {
+            let k = device.pen[i]
+            let cy = (315.0 - i.to_f32() * 65.0) * scale - 13.0
+            let val = effective_binding(s.draft, device, s.active_profile, k.id)
+            let is_sel = s.binding_editor.open && eq_ignore_ascii_case(s.binding_editor.control_id, k.id)
+            v.row("pcard_pos_$i", ui.Box {
+                w: .Fixed { pt: sw },
+                h: .Fixed { pt: sh },
+                align: .Start,
+                justify: .Start,
+                pad: ui.Insets { left: 135.0 * scale + 4.0, top: cy, right: 0.0, bottom: 0.0, specified: true },
+            }) { mut v =>
+                draw_binding_card(mut v, "pcard_$i", k, .PressKeys, val, is_sel, false)
+            }
+        }
+    }
+}
+
+pub fn draw_soft_ledger(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
+    if device.soft.is_empty() { return }
+    v.col("soft_ledger", ui.Box { gap: 6.0 }) { mut v =>
+        let row_ix: u64 = 0u64
+        while row_ix * 8u64 < device.soft.len() {
+            let start = row_ix * 8u64
+            let end = if start + 8u64 < device.soft.len() { start + 8u64 } else { device.soft.len() }
+            v.row("srow_$row_ix", ui.Box { gap: 6.0 }) { mut v =>
+                for i in start..end {
+                    let k = device.soft[i]
+                    let val = effective_binding(s.draft, device, s.active_profile, k.id)
+                    let display = if val.is_empty() { "None" } else { action_label(val) }
+                    let is_sel = s.binding_editor.open && eq_ignore_ascii_case(s.binding_editor.control_id, k.id)
+                    let card_st = v.style(ui.Style {
+                        bg: .Some(if is_sel { c_accent() } else { c_surface() }),
+                        hover_bg: .Some(c_accent()),
+                        pressed_bg: .Some(c_accent()),
+                        border: .Some(if is_sel { c_ring() } else { c_border() }),
+                        hover_border: .Some(c_ring()),
+                        pressed_border: .Some(c_primary()),
+                        border_w: 1.0,
+                        radius: 7.0,
+                        pad: ui.Insets.xy(10.0, 7.0),
+                        animate: true,
+                        inherit_hover: true,
+                    })
+                    let num_st = v.style(ui.Style {
+                        color: .Some(if is_sel { c_accent_fg() } else { c_fg() }),
+                        hover_color: .Some(c_accent_fg()),
+                        font: font_num_small_semi(),
+                        inherit_hover: true,
+                    })
+                    let act_st = v.style(ui.Style {
+                        color: .Some(if is_sel { c_primary() } else { c_muted_fg() }),
+                        hover_color: .Some(c_primary()),
+                        font: font_xs(),
+                        inherit_hover: true,
+                    })
+                    v.col("sc_$i", ui.Box { gap: 2.0, style: card_st }) { mut v =>
+                        v.on_click(Msg.OpenBinding { id: k.id.clone(), label: k.label.clone(), mark: k.mark.clone(), group: .SoftKeys })
+                        v.text("num", k.mark, num_st)
+                        v.text("act", display, act_st)
+                    }
+                }
+            }
+            row_ix += 1u64
+        }
+    }
+}

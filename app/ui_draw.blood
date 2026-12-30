@@ -1,0 +1,598 @@
+namespace tablet_controls
+
+priv fn draw_top_bar(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
+    let bar_st = v.style(ui.Style {
+        bg: .Some(c_bg()),
+        pad: ui.Insets.xy(24.0, 0.0),
+    })
+    let brand_st = v.style(style_text(c_fg(), font_brand()))
+    let status_st = v.style(style_text(c_muted_fg(), font_small()))
+    let semi_st = v.style(style_text(c_fg(), font_small_semi()))
+
+    v.col("top_bar_wrap", ui.Box { w: .Fill }) { mut v =>
+        v.row("top_bar", ui.Box {
+            h: .Fixed { pt: 54.0 },
+            align: .Center,
+            justify: .SpaceBetween,
+            gap: 16.0,
+            style: bar_st,
+        }) { mut v =>
+            // Left: Custom geometric brand mark + 1px hairline + lowercase wordmark + quiet device name
+            v.row("brand_grp", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                if !s.icons.brand_mark.is_none() {
+                    v.image("brand_ico", ui.Size { w: 28.0, h: 21.0 }, s.icons.brand_mark)
+                }
+                v.rect("brand_div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+                v.text("brand_name", "tablet controls", brand_st)
+                v.rect("dev_div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+                let dev_trig_st = v.style(ui.Style {
+                    bg: .Some(if s.device_menu_open { c_muted() } else { ui.Color.clear() }),
+                    hover_bg: .Some(c_muted()),
+                    pressed_bg: .Some(c_secondary()),
+                    radius: 6.0,
+                    pad: ui.Insets.xy(8.0, 4.0),
+                    animate: true,
+                    inherit_hover: true,
+                })
+                v.row("dev_menu_btn", ui.Box {
+                    w: .Hug,
+                    align: .Center,
+                    gap: 5.0,
+                    style: dev_trig_st,
+                }) { mut v =>
+                    v.on_click(Msg.ToggleDeviceMenu)
+                    v.text("dev_nm", device.name, v.style(ui.Style {
+                        color: .Some(c_fg()),
+                        font: font_medium(),
+                        inherit_hover: true,
+                    }))
+                    draw_icon(mut v, "dev_chev", s.icons.chevron_down, 14.0)
+                }
+                if s.demo_mode {
+                    v.text("demo_b", "(Preview)", v.style(style_text(c_muted_fg(), font_xs())))
+                }
+            }
+
+            // Right: Quiet Coolicons USB & CPU status indicators + vertical divider + Master Remapping switch
+            v.row("top_right", ui.Box { w: .Hug, align: .Center, gap: 16.0 }) { mut v =>
+                let conn_ico = if s.status.connected { s.icons.usb_primary } else { s.icons.usb_muted }
+                let conn_txt = if s.status.connected { "Tablet connected" } else { "Tablet disconnected" }
+                v.row("conn_item", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                    draw_icon(mut v, "usb_ico", conn_ico, 15.0)
+                    v.text("clbl", conn_txt, status_st)
+                }
+
+                let flt_ico = if s.status.filter_loaded { s.icons.cpu_primary } else { s.icons.cpu_muted }
+                let flt_txt = if s.status.filter_loaded { "OTD filter loaded" } else { "OTD filter unloaded" }
+                v.row("flt_item", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                    draw_icon(mut v, "cpu_ico", flt_ico, 15.0)
+                    v.text("flbl", flt_txt, status_st)
+                }
+
+                v.rect("vdiv", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 20.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+                v.row("master_ctl", ui.Box { w: .Hug, align: .Center, gap: 9.0 }) { mut v =>
+                    v.text("mlbl", "Remapping", semi_st)
+                    draw_switch(mut v, "master_sw", s.draft.enabled, Msg.ToggleEnabled)
+                }
+            }
+        }
+        v.rect("top_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+    }
+}
+
+priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
+    let side_st = v.style(ui.Style {
+        bg: .Some(c_sidebar()),
+        pad: ui.Insets.xy(12.0, 15.0),
+    })
+    let title_st = v.style(style_text(c_muted_fg(), font_small_semi()))
+    let plus_btn_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        hover_bg: .Some(c_accent()),
+        pressed_bg: .Some(c_accent()),
+        border: .Some(c_border_strong()),
+        hover_border: .Some(c_ring()),
+        border_w: 1.0,
+        radius: 6.0,
+        animate: true,
+        inherit_hover: true,
+    })
+
+    v.row("sidebar_wrap", ui.Box { w: .Fixed { pt: 206.0 }, h: .Fill }) { mut v =>
+        v.col("sidebar", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: side_st }) { mut v =>
+            v.row("side_hdr", ui.Box { align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.text("sh_t", "Profiles", title_st)
+                v.row("add_prof_btn", ui.Box {
+                    w: .Fixed { pt: 26.0 },
+                    h: .Fixed { pt: 26.0 },
+                    align: .Center,
+                    justify: .Center,
+                    style: plus_btn_st,
+                }) { mut v =>
+                    v.on_click(Msg.OpenAddProfile)
+                    draw_icon(mut v, "plus_ico", s.icons.plus_muted, 14.0)
+                }
+            }
+
+            v.col("prof_list", ui.Box { gap: 2.0 }) { mut v =>
+                let all_sel = s.active_profile is .None
+                let all_st = v.style(ui.Style {
+                    bg: .Some(if all_sel { c_accent() } else { ui.Color.clear() }),
+                    hover_bg: .Some(if all_sel { c_accent() } else { c_secondary() }),
+                    radius: 6.0,
+                    pad: ui.Insets.xy(10.0, 0.0),
+                    animate: true,
+                    inherit_hover: true,
+                })
+                v.row("prof_all", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 10.0, style: all_st }) { mut v =>
+                    v.on_click(Msg.SelectProfile { id: .None })
+                    draw_icon(mut v, "all_ico", if all_sel { s.icons.layers_primary } else { s.icons.layers_muted }, 17.0)
+                    v.text("nm", "All apps", v.style(style_text(if all_sel { c_accent_fg() } else { c_fg() }, if all_sel { font_small_semi() } else { font_small() })))
+                }
+
+                for i in 0..s.draft.apps.len() {
+                    let entry = s.draft.apps[i]
+                    let app_id = entry.id
+                    let is_sel = match s.active_profile {
+                        .Some(cur) => eq_ignore_ascii_case(cur, app_id)
+                        .None => false
+                    }
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(if is_sel { c_accent() } else { ui.Color.clear() }),
+                        hover_bg: .Some(if is_sel { c_accent() } else { c_secondary() }),
+                        radius: 6.0,
+                        pad: ui.Insets.xy(10.0, 0.0),
+                        animate: true,
+                        inherit_hover: true,
+                    })
+                    v.row("prof_$i", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 10.0, style: row_st }) { mut v =>
+                        v.on_click(Msg.SelectProfile { id: .Some(app_id.clone()) })
+                        draw_icon(mut v, "w_ico_$i", app_icon_for(s.icons, app_id, is_sel), 18.0)
+                        v.text("nm", app_display_name(app_id), v.style(style_text(if is_sel { c_accent_fg() } else { c_fg() }, if is_sel { font_small_semi() } else { font_small() })))
+                    }
+                }
+            }
+
+            if s.active_profile is .Some(_) {
+                v.row("rm_prof_row", ui.Box {
+                    w: .Hug,
+                    align: .Center,
+                    gap: 6.0,
+                    style: v.style(style_btn_ghost(false)),
+                }) { mut v =>
+                    v.on_click(Msg.RemoveActiveProfile)
+                    draw_icon(mut v, "rm_ico", s.icons.trash_muted, 14.0)
+                    v.text("rm_lbl", "Remove profile", v.style(style_text(c_muted_fg(), font_small_semi())))
+                }
+            }
+        }
+        v.rect("side_rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+    }
+}
+
+priv fn draw_tab_btn(mut v: ui.View<Msg>, key: str, label: str, ico: ui.ImageId, tab: WorkspaceTab, active: bool) {
+    let tab_font = font_small_semi()
+    let tab_w = v.measure_text(label, tab_font) + 40.0
+    let wrap_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(ui.Color.clear()),
+        inherit_hover: true,
+    })
+    let lbl_st = v.style(ui.Style {
+        color: .Some(if active { c_accent_fg() } else { c_muted_fg() }),
+        hover_color: .Some(if active { c_accent_fg() } else { c_fg() }),
+        pressed_color: .Some(c_primary()),
+        font: tab_font,
+        inherit_hover: true,
+    })
+    let ind_st = v.style(ui.Style {
+        bg: .Some(if active { c_primary() } else { ui.Color.clear() }),
+        radius: 1.0,
+        animate: true,
+    })
+    v.col(key, ui.Box {
+        w: .Fixed { pt: tab_w },
+        h: .Fill,
+        align: .Center,
+        justify: .SpaceBetween,
+        style: wrap_st,
+    }) { mut v =>
+        v.on_click(Msg.SelectTab { tab })
+        v.rect("sp", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 2.0 } })
+        v.row("tl", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+            draw_icon(mut v, "ti", ico, 15.0)
+            v.text("lbl", label, lbl_st)
+        }
+        v.rect("ind", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: ind_st })
+    }
+}
+
+priv fn draw_device_menu(s: AppState, mut v: ui.View<Msg>) {
+    if !s.device_menu_open { return }
+    let scrim_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        overlay: true,
+    })
+    let menu_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        radius: 10.0,
+        pad: ui.Insets.all(6.0),
+        shadow_blur: 20.0,
+        shadow_dy: 6.0,
+        shadow_alpha: 0.16,
+        fade_enter: true,
+        fade_exit: true,
+        enter_dy: -3.0,
+    })
+
+    v.stack("dev_menu_layer", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
+        v.col("dev_menu_backdrop", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.on_click(Msg.CloseDeviceMenu)
+        }
+        v.col("dev_menu_pos", ui.Box {
+            w: .Fill,
+            h: .Fill,
+            align: .Start,
+            justify: .Start,
+            pad: ui.Insets { left: 196.0, top: 52.0, right: 0.0, bottom: 0.0, specified: true },
+        }) { mut v =>
+            v.col("dev_menu", ui.Box { w: .Fixed { pt: 240.0 }, gap: 2.0, style: menu_st }) { mut v =>
+                v.on_key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseDeviceMenu)
+                for i in 0..s.devices.len() {
+                    let d = s.devices[i]
+                    let is_cur = i == s.active_device_ix
+                    let item_st = v.style(ui.Style {
+                        bg: .Some(if is_cur { c_accent() } else { ui.Color.clear() }),
+                        hover_bg: .Some(if is_cur { c_accent() } else { c_muted() }),
+                        pressed_bg: .Some(c_accent()),
+                        radius: 6.0,
+                        pad: ui.Insets.xy(10.0, 8.0),
+                        animate: true,
+                        inherit_hover: true,
+                    })
+                    let lbl_st = v.style(ui.Style {
+                        color: .Some(if is_cur { c_accent_fg() } else { c_fg() }),
+                        font: if is_cur { font_small_semi() } else { font_small() },
+                        inherit_hover: true,
+                    })
+                    v.row("dev_opt_$i", ui.Box { align: .Center, justify: .SpaceBetween, gap: 8.0, style: item_st }) { mut v =>
+                        v.on_click(Msg.SelectDevice { ix: i })
+                        v.text("dn", d.name, lbl_st)
+                        if is_cur {
+                            v.rect("ddot", ui.Box {
+                                w: .Fixed { pt: 6.0 },
+                                h: .Fixed { pt: 6.0 },
+                                style: v.style(ui.Style {
+                                    bg: .Some(c_primary()),
+                                    radius: 3.0,
+                                }),
+                            })
+                        }
+                    }
+                }
+                v.row("dev_menu_div_wrap", ui.Box {
+                    w: .Fill,
+                    pad: ui.Insets.xy(4.0, 4.0),
+                }) { mut v =>
+                    v.rect("dev_menu_div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+                }
+                let scan_st = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()),
+                    hover_bg: .Some(c_muted()),
+                    pressed_bg: .Some(c_secondary()),
+                    radius: 6.0,
+                    pad: ui.Insets.xy(10.0, 8.0),
+                    animate: true,
+                    inherit_hover: true,
+                })
+                v.row("dev_rescan", ui.Box { align: .Center, gap: 8.0, style: scan_st }) { mut v =>
+                    v.on_click(Msg.RefreshDevices)
+                    draw_icon(mut v, "dev_scan_ico", s.icons.rotate_right_muted, 14.0)
+                    v.text("dev_scan_lbl", "Rescan OpenTabletDriver", v.style(ui.Style {
+                        color: .Some(c_muted_fg()),
+                        hover_color: .Some(c_fg()),
+                        font: font_small(),
+                        inherit_hover: true,
+                    }))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_add_profile_modal(s: AppState, mut v: ui.View<Msg>) {
+    if !s.add_profile.open { return }
+    let overlay_st = v.style(style_backdrop())
+    let modal_st = v.style(style_modal())
+
+    v.col("addp_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: overlay_st }) { mut v =>
+        v.col("addp_modal", ui.Box { w: .Fixed { pt: 380.0 }, gap: 12.0, style: modal_st }) { mut v =>
+            v.on_key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseAddProfile)
+            v.col("ap_hdr", ui.Box { gap: 4.0 }) { mut v =>
+                v.text("at", "Add application profile", v.style(style_text(c_fg(), font_h2())))
+                v.text("ad", "Pick a running Hyprland window class or type one below.", v.style(style_text(c_muted_fg(), font_small())))
+            }
+            if !s.status.running_apps.is_empty() {
+                v.text("rl", "Running applications", v.style(style_text(c_muted_fg(), font_xs())))
+                v.col("rlist", ui.Box { gap: 4.0 }) { mut v =>
+                    let limit = if s.status.running_apps.len() < 6u64 { s.status.running_apps.len() } else { 6u64 }
+                    for i in 0..limit {
+                        let app_id = s.status.running_apps[i]
+                        if find_app_index(s.draft, app_id) is .None {
+                            v.button_styled("ra_$i", app_id, v.style(style_btn_outline(false)), Msg.PickRunningApp { app_id: app_id.clone() })
+                        }
+                    }
+                }
+            }
+            let field_st = v.style(ui.Style {
+                bg: .Some(c_surface()),
+                border: .Some(c_input_border()),
+                hover_border: .Some(c_ring()),
+                border_w: 1.0,
+                radius: 6.0,
+                pad: ui.Insets.xy(10.0, 7.0),
+                color: .Some(c_fg()),
+                font: font_small(),
+            })
+            v.field("ap_in", "e.g. org.kde.krita", s.add_profile.manual_text, ui.FieldSpec { style: field_st }) { move text =>
+                Msg.AddProfileFieldChange { text }
+            }
+            if !s.add_profile.error.is_empty() {
+                v.row("ap_err_row", ui.Box {
+                    style: v.style(ui.Style {
+                        bg: .Some(c_destructive_bg()),
+                        border: .Some(c_destructive_border()),
+                        border_w: 1.0,
+                        radius: 6.0,
+                        pad: ui.Insets.xy(8.0, 6.0),
+                        fade_enter: true,
+                        fade_exit: true,
+                    }),
+                }) { mut v =>
+                    v.text("ap_err", s.add_profile.error, v.style(style_text(c_destructive(), font_xs())))
+                }
+            }
+            v.row("ap_acts", ui.Box { justify: .End, gap: 8.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                v.button_styled("ap_can", "Cancel", v.style(style_btn_outline(false)), Msg.CloseAddProfile)
+                v.button_styled("ap_ok", "Add profile", v.style(style_btn_primary(true)), Msg.SubmitAddProfile)
+            }
+        }
+    }
+}
+
+pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
+    let device = active_device(s)
+    let dirty = is_dirty(s)
+    let clear = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)
+    let root_st = if s.floating_panel {
+        v.style(ui.Style { bg: .Some(clear) })
+    } else {
+        v.style(ui.Style { bg: .Some(c_bg()) })
+    }
+    let panel_card_st = v.style(ui.Style {
+        bg: .Some(c_bg()),
+        border: .Some(ui.Color.srgb(19u8, 19u8, 19u8, 0.16)),
+        border_w: 1.0,
+        radius: 14.0,
+        clip_children: true,
+        shadow_blur: 38.0,
+        shadow_dy: 12.0,
+        shadow_alpha: 0.40,
+        fade_enter: true,
+        enter_dy: 6.0,
+    })
+    let toolbar_st = v.style(ui.Style {
+        bg: .Some(c_bg()),
+        pad: ui.Insets.xy(24.0, 0.0),
+    })
+    let scroll_st = v.style(ui.Style {
+        scroll_fade_top: 14u8,
+    })
+    let h1_st = v.style(style_text(c_fg(), font_h1()))
+    let h2_st = v.style(style_text(c_fg(), font_h2()))
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+
+    v.stack("app_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        // Global shortcuts (Ctrl+S to save, 1-5 to switch tabs, Esc to close floating panel)
+        if !s.binding_editor.open && !s.add_profile.open && !s.install_zip.open {
+            if s.device_menu_open {
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseDeviceMenu)
+            } else if s.floating_panel {
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Quit)
+            }
+            v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { cmd: true }, Msg.Save)
+            v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, Msg.SelectTab { tab: .Tablet })
+            v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, Msg.SelectTab { tab: .Area })
+            v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, Msg.SelectTab { tab: .Pen })
+            v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods {}, Msg.SelectTab { tab: .Soft })
+            v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods {}, Msg.SelectTab { tab: .Plugins })
+        }
+
+        // Clicking the transparent outer shadow margin dismisses the floating panel
+        if s.floating_panel {
+            v.row("panel_outer_dismiss", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.on_click(Msg.Quit)
+            }
+        }
+
+        let outer_pad = if s.floating_panel { ui.Insets.all(36.0) } else { ui.Insets.all(0.0) }
+        v.row("panel_frame_wrap", ui.Box { w: .Fill, h: .Fill, pad: outer_pad }) { mut v =>
+        let shell_box = if s.floating_panel {
+            ui.Box { w: .Fill, h: .Fill, style: panel_card_st }
+        } else {
+            ui.Box { w: .Fill, h: .Fill }
+        }
+        v.stack("panel_card_stack", shell_box) { mut v =>
+        v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_top_bar(s, device, mut v)
+
+            v.row("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                draw_sidebar(s, mut v)
+
+                v.col("main_col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    // View toolbar: underlined tabs on left, Discard + Save on right
+                    v.col("toolbar_wrap", ui.Box { w: .Fill }) { mut v =>
+                    v.row("toolbar", ui.Box {
+                        h: .Fixed { pt: 48.0 },
+                        align: .Center,
+                        justify: .SpaceBetween,
+                        style: toolbar_st,
+                    }) { mut v =>
+                        v.row("tabs", ui.Box { w: .Hug, h: .Fill, gap: 6.0 }) { mut v =>
+                            let tab_on = s.tab is .Tablet
+                            draw_tab_btn(mut v, "t_tab", "Device map", if tab_on { s.icons.tablet_primary } else { s.icons.tablet_muted }, .Tablet, tab_on)
+                            let area_on = s.tab is .Area
+                            draw_tab_btn(mut v, "t_area", "Area", if area_on { s.icons.monitor_primary } else { s.icons.monitor_muted }, .Area, area_on)
+                            if device.caps.pressure_curve || device.caps.pen_buttons {
+                                let pen_on = s.tab is .Pen
+                                draw_tab_btn(mut v, "t_pen", "Pen", if pen_on { s.icons.pen_primary } else { s.icons.pen_muted }, .Pen, pen_on)
+                            }
+                            if device.caps.soft_keys {
+                                let soft_on = s.tab is .Soft
+                                draw_tab_btn(mut v, "t_soft", "Soft keys", if soft_on { s.icons.grid_primary } else { s.icons.grid_muted }, .Soft, soft_on)
+                            }
+                            let plug_on = s.tab is .Plugins
+                            let plug_lbl = if s.plugin_changes.is_empty() { "Plugins" } else { "Plugins (${s.plugin_changes.len()})" }
+                            draw_tab_btn(mut v, "t_plug", plug_lbl, if plug_on { s.icons.puzzle_primary } else { s.icons.puzzle_muted }, .Plugins, plug_on)
+                        }
+
+                        v.row("save_acts", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                            if dirty {
+                                v.text("dirty_lbl", "Unsaved profile edits", v.style(style_text(c_muted_fg(), font_xs())))
+                            } else if !s.toast.is_empty() {
+                                v.text("toast_lbl", s.toast, v.style(style_text(c_primary(), font_xs())))
+                            }
+                            v.row("btn_disc", ui.Box { w: .Hug, align: .Center, gap: 5.0, style: v.style(style_btn_ghost(false)) }) { mut v =>
+                                v.on_click(Msg.Discard)
+                                draw_icon(mut v, "disc_ico", s.icons.undo_muted, 14.0)
+                                v.text("disc_l", "Discard", v.style(style_text(c_muted_fg(), font_small_semi())))
+                            }
+                            v.row("btn_save", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: v.style(style_btn_primary(dirty)) }) { mut v =>
+                                v.on_click(Msg.Save)
+                                draw_icon(mut v, "save_ico", if dirty { s.icons.save_white } else { s.icons.save_muted }, 14.0)
+                                v.text("save_l", "Save", v.style(style_text(if dirty { c_primary_fg() } else { c_muted_fg() }, font_small_semi())))
+                            }
+                        }
+                    }
+                    v.rect("toolbar_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+                    }
+
+                    // Scrollable main content with soft top edge fade
+                    v.scroll("content_scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(28.0, 24.0), style: scroll_st }) { mut v =>
+                        v.col("content_inner", ui.Box { gap: 20.0 }) { mut v =>
+                            // Global error / notice feedback
+                            if !s.error.is_empty() {
+                                let err_st = v.style(ui.Style {
+                                    bg: .Some(c_destructive_bg()),
+                                    border: .Some(c_destructive_border()),
+                                    border_w: 1.0,
+                                    radius: 8.0,
+                                    pad: ui.Insets.xy(12.0, 10.0),
+                                    fade_enter: true,
+                                    fade_exit: true,
+                                    enter_dy: -3.0,
+                                })
+                                v.col("g_err", ui.Box { gap: 2.0, style: err_st }) { mut v =>
+                                    v.text("ge", s.error, v.style(style_text(c_destructive(), font_small_semi())))
+                                    v.text("ge_hint", "Check the tablet connection or settings file permissions, then retry.", v.style(style_text(c_destructive(), font_xs())))
+                                }
+                            }
+                            if !s.notice.is_empty() {
+                                let n_st = v.style(ui.Style {
+                                    bg: .Some(c_accent()),
+                                    border: .Some(c_ring_soft()),
+                                    border_w: 1.0,
+                                    radius: 8.0,
+                                    pad: ui.Insets.xy(12.0, 9.0),
+                                    fade_enter: true,
+                                    fade_exit: true,
+                                    enter_dy: -3.0,
+                                })
+                                v.row("g_not", ui.Box { style: n_st }) { mut v =>
+                                    v.text("gn", s.notice, v.style(style_text(c_accent_fg(), font_small())))
+                                }
+                            }
+
+                            match s.tab {
+                                .Tablet => {
+                                    v.row("pg_hdr", ui.Box { align: .Center, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
+                                        v.col("pg_t", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                            v.text("h1", device.name, h1_st)
+                                            v.text("desc", "Select a control on the map to assign a shortcut or mouse action.", muted_st)
+                                        }
+                                        v.row("grp_bar", ui.Box { w: .Hug, gap: 20.0, align: .Center }) { mut v =>
+                                            if device.caps.press_keys { draw_group_control(s, .PressKeys, mut v) }
+                                            if device.caps.touch_ring { draw_group_control(s, .TouchRing, mut v) }
+                                        }
+                                    }
+                                    draw_ring_editor(s, device, mut v)
+                                    draw_tablet_stage(s, device, false, mut v)
+                                }
+                                .Area => {
+                                    draw_area_view(s, device, mut v)
+                                }
+                                .Pen => {
+                                    v.col("pg_t", ui.Box { gap: 4.0 }) { mut v =>
+                                        v.text("h1", "Pressure curve", h1_st)
+                                        v.text("desc", "Adjust how output responds to light and heavy pen pressure.", muted_st)
+                                    }
+                                    v.row("pen_ws", ui.Box { gap: 28.0, align: .Start }) { mut v =>
+                                        v.col("pen_left", ui.Box { w: .Fill }) { mut v =>
+                                            draw_pressure_editor(s, mut v)
+                                        }
+                                        v.rect("pen_vrule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 400.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+                                        v.col("pen_right", ui.Box { w: .Fixed { pt: 268.0 }, gap: 12.0 }) { mut v =>
+                                            v.row("pb_hdr", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                                                v.text("pb_t", "Pen buttons", h2_st)
+                                                draw_group_control(s, .PressKeys, mut v)
+                                            }
+                                            draw_pen_stage(s, device, mut v)
+                                            v.rect("pen_m_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
+                                            let is_mouse = eq_ignore_ascii_case(s.area.output_mode, "Relative Mode") || eq_ignore_ascii_case(s.area.output_mode, "Relative")
+                                            v.row("pen_mode_row", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                                                v.text("pm_l", "Mouse mode", v.style(style_text(c_fg(), font_small_semi())))
+                                                draw_switch(
+                                                    mut v,
+                                                    "pen_mouse_sw",
+                                                    is_mouse,
+                                                    Msg.SetOutputMode { mode: if is_mouse { "Absolute Mode" } else { "Relative Mode" } },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                .Soft => {
+                                    v.row("pg_hdr", ui.Box { align: .Center, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
+                                        v.col("pg_t", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                                            v.text("h1", "Printed keys", h1_st)
+                                            v.text("desc", "Select a numbered position to bind an action on the top strip.", muted_st)
+                                        }
+                                        draw_group_control(s, .SoftKeys, mut v)
+                                    }
+                                    draw_soft_ledger(s, device, mut v)
+                                    v.row("soft_ws", ui.Box { gap: 20.0, align: .Start }) { mut v =>
+                                        draw_tablet_stage(s, device, true, mut v)
+                                        v.col("sz_col", ui.Box { w: .Fixed { pt: 292.0 } }) { mut v =>
+                                            draw_soft_zone_editor(s, mut v)
+                                        }
+                                    }
+                                }
+                                .Plugins => {
+                                    draw_plugins_view(s, device, mut v)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Overlays / Modals (clipped cleanly inside the floating panel card)
+        draw_device_menu(s, mut v)
+        draw_binding_modal(s, device, mut v)
+        draw_add_profile_modal(s, mut v)
+        draw_install_zip_modal(s, mut v)
+        }
+        }
+    }
+}

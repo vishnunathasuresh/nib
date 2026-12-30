@@ -1,0 +1,286 @@
+namespace tablet_controls
+
+@derive(Eq, Show)
+pub struct KeybindCandidate {
+    pub label: str
+    pub hypr_mod: str
+    pub hypr_mask: i64
+    pub key: str
+    pub sway_bind: str
+    pub mac_label: str
+    pub win_label: str
+}
+
+priv fn keybind_candidates() -> Vec<KeybindCandidate> {
+    [
+        KeybindCandidate {
+            label: "Super+Shift+T",
+            hypr_mod: "SUPER SHIFT",
+            hypr_mask: 65,
+            key: "T",
+            sway_bind: "$$mod+Shift+t",
+            mac_label: "Option+Shift+T",
+            win_label: "Alt+Shift+T",
+        },
+        KeybindCandidate {
+            label: "Super+Alt+T",
+            hypr_mod: "SUPER ALT",
+            hypr_mask: 72,
+            key: "T",
+            sway_bind: "$$mod+Mod1+t",
+            mac_label: "Control+Option+T",
+            win_label: "Ctrl+Alt+T",
+        },
+        KeybindCandidate {
+            label: "Alt+Shift+T",
+            hypr_mod: "ALT SHIFT",
+            hypr_mask: 9,
+            key: "T",
+            sway_bind: "Mod1+Shift+t",
+            mac_label: "Option+Shift+K",
+            win_label: "Alt+Shift+K",
+        },
+        KeybindCandidate {
+            label: "Ctrl+Alt+T",
+            hypr_mod: "CTRL ALT",
+            hypr_mask: 12,
+            key: "T",
+            sway_bind: "Ctrl+Mod1+t",
+            mac_label: "Control+Option+K",
+            win_label: "Ctrl+Alt+K",
+        },
+        KeybindCandidate {
+            label: "Super+F10",
+            hypr_mod: "SUPER",
+            hypr_mask: 64,
+            key: "F10",
+            sway_bind: "$$mod+F10",
+            mac_label: "Option+F10",
+            win_label: "Alt+F10",
+        },
+        KeybindCandidate {
+            label: "Alt+F10",
+            hypr_mod: "ALT",
+            hypr_mask: 8,
+            key: "F10",
+            sway_bind: "Mod1+F10",
+            mac_label: "Control+F10",
+            win_label: "Ctrl+F10",
+        },
+    ]
+}
+
+priv fn detect_desktop_env() -> str needs { std.sys.Env } {
+    let os = std.os.target_os()
+    if os == 1u8 { return "macOS" }
+    if os == 2u8 { return "Windows" }
+    if std.sys.Env.var_non_empty("HYPRLAND_INSTANCE_SIGNATURE") is .Some(_) { return "Linux (Hyprland)" }
+    if std.sys.Env.var_non_empty("SWAYSOCK") is .Some(_) { return "Linux (Sway)" }
+    match std.sys.Env.var_non_empty("XDG_CURRENT_DESKTOP") {
+        .Some(d) => "Linux ($d)"
+        .None => "Linux"
+    }
+}
+
+priv fn hypr_bind_taken(binds_json: str, mask: i64, key: str) -> Option<str> {
+    if binds_json.is_empty() { return .None }
+    let raw = std.bytes.of_str(binds_json)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let it = cur
+    try {
+        while it.next_elem()? is .Some(b) {
+            let m = b.i64_or("modmask", -1) catch { _ => -1 }
+            let k = b.str_or("key", "") catch { _ => "" }
+            if m == mask && eq_ignore_ascii_case(k, key) {
+                let desc = b.str_or("description", "") catch { _ => "" }
+                let disp = b.str_or("dispatcher", "") catch { _ => "" }
+                let arg = b.str_or("arg", "") catch { _ => "" }
+                if !desc.is_empty() { return .Some(desc) }
+                if !disp.is_empty() { return .Some("$disp $arg") }
+                return .Some("already bound")
+            }
+        }
+    } catch { _ => () }
+    .None
+}
+
+priv fn sway_bind_taken(config_text: str, bind: str) -> bool {
+    if config_text.is_empty() { return false }
+    let lower_bind = ascii_lower(bind)
+    let lines = config_text.lines()
+    for i in 0..lines.len() {
+        let l = ascii_lower(lines[i].trim())
+        if l.starts_with("bindsym ") && l.contains(lower_bind) { return true }
+    }
+    false
+}
+
+priv fn find_free_keybind(desktop: str) -> (KeybindCandidate, Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let cands = keybind_candidates()
+    let taken_notes: Vec<str> = []
+
+    if desktop == "Linux (Hyprland)" {
+        let binds_json = match run_cmd("hyprctl", ["binds", "-j"], 3000u64) {
+            .Some(o) if exit_ok(o) => o.stdout
+            _ => ""
+        }
+        for i in 0..cands.len() {
+            let c = cands[i]
+            match hypr_bind_taken(binds_json, c.hypr_mask, c.key) {
+                .Some(reason) => taken_notes.push("${c.label} (in use: $reason)")
+                .None => return (c.clone(), taken_notes)
+            }
+        }
+    } else if desktop == "Linux (Sway)" {
+        let home = std.sys.Env.var_non_empty("HOME") ?? "."
+        let cfg = std.sys.Fs.read_text("$home/.config/sway/config") catch { _ => "" }
+        for i in 0..cands.len() {
+            let c = cands[i]
+            if sway_bind_taken(cfg, c.sway_bind) {
+                taken_notes.push("${c.label} (in use in sway config)")
+            } else {
+                return (c.clone(), taken_notes)
+            }
+        }
+    }
+
+    (cands[0].clone(), taken_notes)
+}
+
+priv fn write_linux_systemd_service(exe: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? return .Err("HOME is not set")
+    let dir = "$home/.config/systemd/user"
+    let _ = std.sys.Fs.make_dir_all(dir) catch {
+        e => return .Err("Could not create $dir: ${e.kind.message()}")
+    }
+    let path = "$dir/tablet-controls.service"
+    let content = "[Unit]\nDescription=Tablet Controls floating overlay daemon (zero-GPU idle)\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nExecStart=$exe --daemon\nRestart=on-failure\nRestartSec=1\nKillMode=process\n\n[Install]\nWantedBy=graphical-session.target\n"
+    let _ = std.sys.write_text(path, content) catch {
+        e => return .Err("Could not write $path: ${e.kind.message()}")
+    }
+    let _ = run_cmd("systemctl", ["--user", "daemon-reload"], 4000u64)
+    let _ = run_cmd("systemctl", ["--user", "enable", "--now", "tablet-controls.service"], 5000u64)
+    .Ok(path)
+}
+
+priv fn write_macos_launch_agent(exe: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? return .Err("HOME is not set")
+    let dir = "$home/Library/LaunchAgents"
+    let _ = std.sys.Fs.make_dir_all(dir) catch {
+        e => return .Err("Could not create $dir: ${e.kind.message()}")
+    }
+    let path = "$dir/dev.tablet-controls.daemon.plist"
+    let content = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>dev.tablet-controls.daemon</string>\n  <key>ProgramArguments</key><array><string>$exe</string><string>--daemon</string></array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n</dict>\n</plist>\n"
+    let _ = std.sys.write_text(path, content) catch {
+        e => return .Err("Could not write $path: ${e.kind.message()}")
+    }
+    .Ok(path)
+}
+
+priv fn write_windows_startup(exe: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let appdata = std.sys.Env.var_non_empty("APPDATA") ?? return .Err("APPDATA is not set")
+    let dir = "$appdata\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"
+    let path = "$dir\\tablet-controls-daemon.vbs"
+    let content = "Set sh = CreateObject(\"WScript.Shell\")\nsh.Run \"\"\"$exe\"\" --daemon\", 0, False\n"
+    let _ = std.sys.write_text(path, content) catch {
+        e => return .Err("Could not write $path: ${e.kind.message()}")
+    }
+    .Ok(path)
+}
+
+pub fn run_setup_cli(devices_root: str, apply: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    let desktop = detect_desktop_env()
+    let exe = std.sys.Process.self_path() catch { _ => "tablet-controls" }
+    let (chosen, skipped) = find_free_keybind(desktop)
+    let devices = discover_devices(devices_root)
+    let live = discover_otd_tablets()
+    let os = std.os.target_os()
+
+    let _ = std.sys.Stdio.write_out("tablet controls — cross-OS setup\n") catch { _ => () }
+    let _ = std.sys.Stdio.write_out("================================\n") catch { _ => () }
+    let _ = std.sys.Stdio.write_out("System:     $desktop\n") catch { _ => () }
+    let _ = std.sys.Stdio.write_out("Binary:     $exe\n") catch { _ => () }
+    let _ = std.sys.Stdio.write_out("Devices:    ${devices.len()} integrated, ${live.len()} live in OpenTabletDriver\n") catch { _ => () }
+
+    let display_key = if os == 1u8 { chosen.mac_label } else if os == 2u8 { chosen.win_label } else { chosen.label }
+    let _ = std.sys.Stdio.write_out("\n1. Free Keyboard Binding\n") catch { _ => () }
+    let _ = std.sys.Stdio.write_out("   Recommended: $display_key  ->  $exe toggle\n") catch { _ => () }
+    for i in 0..skipped.len() {
+        let _ = std.sys.Stdio.write_out("   Skipped:     ${skipped[i]}\n") catch { _ => () }
+    }
+
+    if desktop == "Linux (Hyprland)" {
+        let _ = std.sys.Stdio.write_out("   Hyprland:    bind = ${chosen.hypr_mod}, ${chosen.key}, exec, $exe toggle\n") catch { _ => () }
+        let _ = std.sys.Stdio.write_out("   Animation:   layerrule = animation popin 95%, match:namespace ^tablet-controls$$\n") catch { _ => () }
+    } else if desktop == "Linux (Sway)" {
+        let _ = std.sys.Stdio.write_out("   Sway:        bindsym ${chosen.sway_bind} exec $exe toggle\n") catch { _ => () }
+    } else if os == 1u8 {
+        let _ = std.sys.Stdio.write_out("   macOS:       Assign $display_key in Shortcuts / Raycast / skhd -> $exe toggle\n") catch { _ => () }
+    } else if os == 2u8 {
+        let _ = std.sys.Stdio.write_out("   Windows:     Bind $display_key in PowerToys / AutoHotkey -> \"$exe\" toggle\n") catch { _ => () }
+    }
+
+    let _ = std.sys.Stdio.write_out("\n2. Minimal-Memory Background Daemon\n") catch { _ => () }
+    let _ = std.sys.Stdio.write_out("   Mode:        $exe --daemon (0 MB GPU idle; floating panel spawns & frees GPU on toggle)\n") catch { _ => () }
+
+    if apply {
+        let svc_res = if os == 1u8 {
+            write_macos_launch_agent(exe)
+        } else if os == 2u8 {
+            write_windows_startup(exe)
+        } else {
+            write_linux_systemd_service(exe)
+        }
+        match svc_res {
+            .Ok(path) => {
+                let _ = std.sys.Stdio.write_out("   Installed:   $path\n") catch { _ => () }
+            }
+            .Err(err) => {
+                let _ = std.sys.Stdio.write_out("   Warning:     $err\n") catch { _ => () }
+            }
+        }
+        if desktop == "Linux (Hyprland)" {
+            let bind_arg = "${chosen.hypr_mod},${chosen.key},exec,$exe toggle"
+            match run_cmd("hyprctl", ["keyword", "bind", bind_arg], 3000u64) {
+                .Some(o) if exit_ok(o) => {
+                    let _ = std.sys.Stdio.write_out("   Hyprland:    live keybind activated ($display_key)\n") catch { _ => () }
+                }
+                _ => ()
+            }
+        }
+    } else {
+        let _ = std.sys.Stdio.write_out("   Tip:         Re-run with --setup --apply to install the background service automatically.\n") catch { _ => () }
+    }
+
+    let _ = std.sys.Stdio.write_out("\n3. OpenTabletDriver & OS Plugins\n") catch { _ => () }
+    let primary_dev = if !devices.is_empty() { devices[0].clone() } else { generic_otd_device("Tablet") }
+    match list_driver_plugins(primary_dev) {
+        .Ok(snap) => {
+            let _ = std.sys.Stdio.write_out("   Installed packages: ${snap.packages.len()}\n") catch { _ => () }
+            let _ = std.sys.Stdio.write_out("   Available filters:  ${snap.filters.len()}\n") catch { _ => () }
+            let _ = std.sys.Stdio.write_out("   Available tools:    ${snap.tools.len()}\n") catch { _ => () }
+            let has_controls = false
+            for i in 0..snap.filters.len() {
+                if snap.filters[i].id == primary_dev.otd.filter_id && snap.filters[i].enabled {
+                    has_controls = true
+                }
+            }
+            if has_controls {
+                let _ = std.sys.Stdio.write_out("   Filter status:      ${primary_dev.otd.filter_name} is enabled.\n") catch { _ => () }
+            } else {
+                let _ = std.sys.Stdio.write_out("   Recommendation:     Enable ${primary_dev.otd.filter_name} in the Plugins tab for per-app profiles.\n") catch { _ => () }
+            }
+        }
+        .Err(err) => {
+            let _ = std.sys.Stdio.write_out("   OpenTabletDriver:   $err\n") catch { _ => () }
+        }
+    }
+    if os == 0u8 {
+        let _ = std.sys.Stdio.write_out("   OS plugins:         Linux Wayland/Hyprland IPC focus tracking + notify-send ring OSD ready.\n") catch { _ => () }
+    } else if os == 1u8 {
+        let _ = std.sys.Stdio.write_out("   OS plugins:         macOS AppleScript focus tracking + Notification Center OSD ready (grant Accessibility if prompted).\n") catch { _ => () }
+    } else if os == 2u8 {
+        let _ = std.sys.Stdio.write_out("   OS plugins:         Windows Win32 foreground focus tracking + VMulti/Windows Ink compatible via OTD.\n") catch { _ => () }
+    }
+    0u8
+}

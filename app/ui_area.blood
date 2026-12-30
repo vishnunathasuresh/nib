@@ -1,0 +1,462 @@
+namespace tablet_controls
+
+priv fn fmt_mm(v: f64) -> str {
+    let scaled = (v * 10.0 + if v >= 0.0 { 0.5 } else { -0.5 }).to_i64()
+    let whole = scaled / 10
+    let frac = scaled - whole * 10
+    let afrac = if frac < 0 { -frac } else { frac }
+    "$whole.$afrac"
+}
+
+priv fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+priv fn min_f32(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+priv fn norm_rotation(deg: i64) -> i64 {
+    let r = deg % 360
+    let pos = if r < 0 { r + 360 } else { r }
+    if pos == 90 || pos == 180 || pos == 270 { pos } else { 0 }
+}
+
+priv fn fill_rect_c(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    let p0 = ui.canvas.Pt.new(x, y)
+    let p1 = ui.canvas.Pt.new(x + w, y)
+    let p2 = ui.canvas.Pt.new(x + w, y + h)
+    let p3 = ui.canvas.Pt.new(x, y + h)
+    c.tri_solid(p0, p1, p2, ink, 0u32)
+    c.tri_solid(p0, p2, p3, ink, 0u32)
+}
+
+priv fn stroke_rect_c(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, st: ui.canvas.StrokeStyle) {
+    let p0 = ui.canvas.Pt.new(x, y)
+    let p1 = ui.canvas.Pt.new(x + w, y)
+    let p2 = ui.canvas.Pt.new(x + w, y + h)
+    let p3 = ui.canvas.Pt.new(x, y + h)
+    c.line(p0, p1, st)
+    c.line(p1, p2, st)
+    c.line(p2, p3, st)
+    c.line(p3, p0, st)
+}
+
+priv fn stroke_dashed_rect_c(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, st: ui.canvas.StrokeStyle) {
+    let h_seg: u64 = 18u64
+    for i in 0..h_seg {
+        let t0 = i.to_f32() / h_seg.to_f32()
+        let t1 = (i.to_f32() + 0.55) / h_seg.to_f32()
+        c.line(ui.canvas.Pt.new(x + w * t0, y), ui.canvas.Pt.new(x + w * t1, y), st)
+        c.line(ui.canvas.Pt.new(x + w * t0, y + h), ui.canvas.Pt.new(x + w * t1, y + h), st)
+    }
+    let v_seg: u64 = 10u64
+    for i in 0..v_seg {
+        let t0 = i.to_f32() / v_seg.to_f32()
+        let t1 = (i.to_f32() + 0.55) / v_seg.to_f32()
+        c.line(ui.canvas.Pt.new(x, y + h * t0), ui.canvas.Pt.new(x, y + h * t1), st)
+        c.line(ui.canvas.Pt.new(x + w, y + h * t0), ui.canvas.Pt.new(x + w, y + h * t1), st)
+    }
+}
+
+priv fn draw_corner_square(mut c: ui.canvas.Ctx, cx: f32, cy: f32) {
+    let r: f32 = 2.8
+    fill_rect_c(mut c, cx - r, cy - r, r * 2.0, r * 2.0, c_surface())
+    stroke_rect_c(
+        mut c,
+        cx - r,
+        cy - r,
+        r * 2.0,
+        r * 2.0,
+        ui.canvas.StrokeStyle { width: 1.25, ink: c_primary() },
+    )
+}
+
+priv fn draw_edge_orientation_notch(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, rot: i64) {
+    let mx = x + w * 0.5
+    let my = y + h * 0.5
+    let s: f32 = 5.0
+    if rot == 90 {
+        c.tri_solid(
+            ui.canvas.Pt.new(x + w + 1.0, my),
+            ui.canvas.Pt.new(x + w - s, my - s),
+            ui.canvas.Pt.new(x + w - s, my + s),
+            c_primary(),
+            0u32,
+        )
+    } else if rot == 180 {
+        c.tri_solid(
+            ui.canvas.Pt.new(mx, y + h + 1.0),
+            ui.canvas.Pt.new(mx - s, y + h - s),
+            ui.canvas.Pt.new(mx + s, y + h - s),
+            c_primary(),
+            0u32,
+        )
+    } else if rot == 270 {
+        c.tri_solid(
+            ui.canvas.Pt.new(x - 1.0, my),
+            ui.canvas.Pt.new(x + s, my - s),
+            ui.canvas.Pt.new(x + s, my + s),
+            c_primary(),
+            0u32,
+        )
+    } else {
+        c.tri_solid(
+            ui.canvas.Pt.new(mx, y - 1.0),
+            ui.canvas.Pt.new(mx - s, y + s),
+            ui.canvas.Pt.new(mx + s, y + s),
+            c_primary(),
+            0u32,
+        )
+    }
+}
+
+priv fn style_seg_track() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_muted()),
+        radius: 7.0,
+        pad: ui.Insets.all(3.0),
+    }
+}
+
+priv fn style_seg_btn(active: bool) -> ui.Style {
+    let clear = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)
+    ui.Style {
+        bg: .Some(if active { c_surface() } else { clear }),
+        hover_bg: .Some(if active { c_surface() } else { ui.Color.srgb(225u8, 220u8, 210u8, 0.7) }),
+        color: .Some(if active { c_fg() } else { c_muted_fg() }),
+        hover_color: .Some(c_fg()),
+        border: .Some(if active { c_border_strong() } else { clear }),
+        border_w: 1.0,
+        radius: 5.0,
+        pad: ui.Insets.xy(10.0, 4.0),
+        font: if active { font_small_semi() } else { font_small() },
+        animate: true,
+        inherit_hover: true,
+    }
+}
+
+priv fn draw_projection_stage(s: AppState, device: DeviceSpec, rot: i64, is_rel: bool, mut v: ui.View<Msg>) {
+    let stage_w: f32 = 640.0
+    let stage_h: f32 = 364.0
+
+    // Top: actual desktop screen image, sized proportionally to real screen aspect ratio
+    let scr_aspect = clamp_f32(s.screen_img_w / s.screen_img_h, 1.25, 2.4)
+    let scr_h: f32 = 156.0
+    let scr_w = clamp_f32(scr_h * scr_aspect, 220.0, 330.0)
+    let scr_x = (stage_w - scr_w) * 0.5
+    let scr_y: f32 = 6.0
+
+    // Bottom: real tablet photo, centered directly beneath the screen
+    let asset_w = if device.assets.tablet_width > 1.0 { device.assets.tablet_width } else { 800.0 }
+    let asset_h = if device.assets.tablet_height > 1.0 { device.assets.tablet_height } else { 480.0 }
+    let fit_scale = min_f32(280.0 / asset_w, 162.0 / asset_h)
+    let tab_w = asset_w * fit_scale
+    let tab_h = asset_h * fit_scale
+    let tab_x = (stage_w - tab_w) * 0.5
+    let tab_y: f32 = 196.0
+
+    // Full physical active drawing surface on the tablet photo
+    let has_bounds = device.soft_bounds.width > 1.0 && device.soft_bounds.height > 1.0
+    let fx = if has_bounds { tab_x + device.soft_bounds.x * fit_scale } else { tab_x + tab_w * 0.19 }
+    let fy = if has_bounds { tab_y + device.soft_bounds.y * fit_scale } else { tab_y + tab_h * 0.11 }
+    let fw = if has_bounds { device.soft_bounds.width * fit_scale } else { tab_w * 0.74 }
+    let fh = if has_bounds { device.soft_bounds.height * fit_scale } else { tab_h * 0.78 }
+
+    // Live active working area rectangle scaled to full_w × full_h
+    let safe_full_w = if s.area.full_w > 1.0 { s.area.full_w } else { 254.0 }
+    let safe_full_h = if s.area.full_h > 1.0 { s.area.full_h } else { 158.75 }
+    let frac_w = clamp_f32((s.area.tablet_w / safe_full_w).to_f32(), 0.08, 1.0)
+    let frac_h = clamp_f32((s.area.tablet_h / safe_full_h).to_f32(), 0.08, 1.0)
+    let frac_cx = clamp_f32((s.area.tablet_x / safe_full_w).to_f32(), frac_w * 0.5, 1.0 - frac_w * 0.5)
+    let frac_cy = clamp_f32((s.area.tablet_y / safe_full_h).to_f32(), frac_h * 0.5, 1.0 - frac_h * 0.5)
+
+    let aw = fw * frac_w
+    let ah = fh * frac_h
+    let ax = fx + (frac_cx - frac_w * 0.5) * fw
+    let ay = fy + (frac_cy - frac_h * 0.5) * fh
+
+    v.row("proj_center", ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+        v.stack("proj_stack", ui.Box { w: .Fixed { pt: stage_w }, h: .Fixed { pt: stage_h } }) { mut v =>
+            // Layer 1: Actual desktop screen capture (or sleek matte dark fallback)
+            if !s.screen_img.is_none() {
+                v.row("scr_img_pos", ui.Box {
+                    w: .Fixed { pt: stage_w },
+                    h: .Fixed { pt: stage_h },
+                    pad: ui.Insets { left: scr_x, top: scr_y, right: 0.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.image("actual_screen_img", ui.Size { w: scr_w, h: scr_h }, s.screen_img)
+                }
+            } else {
+                let fb_scr = v.style(ui.Style {
+                    bg: .Some(ui.Color.srgb(26u8, 27u8, 30u8, 1.0)),
+                    radius: 3.0,
+                })
+                v.row("scr_fb_pos", ui.Box {
+                    w: .Fixed { pt: stage_w },
+                    h: .Fixed { pt: stage_h },
+                    pad: ui.Insets { left: scr_x, top: scr_y, right: 0.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.rect("scr_fb_rect", ui.Box { w: .Fixed { pt: scr_w }, h: .Fixed { pt: scr_h }, style: fb_scr })
+                }
+            }
+
+            // Layer 2: Real tablet photograph (or clean matte dark silhouette)
+            if !s.tablet_img.is_none() {
+                v.row("tab_img_pos", ui.Box {
+                    w: .Fixed { pt: stage_w },
+                    h: .Fixed { pt: stage_h },
+                    pad: ui.Insets { left: tab_x, top: tab_y, right: 0.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.image("proj_tablet_img", ui.Size { w: tab_w, h: tab_h }, s.tablet_img)
+                }
+            } else {
+                let fb_tab = v.style(ui.Style {
+                    bg: .Some(ui.Color.srgb(35u8, 34u8, 31u8, 1.0)),
+                    border: .Some(c_fg()),
+                    border_w: 1.0,
+                    radius: 8.0,
+                })
+                v.row("tab_fb_pos", ui.Box {
+                    w: .Fixed { pt: stage_w },
+                    h: .Fixed { pt: stage_h },
+                    pad: ui.Insets { left: tab_x, top: tab_y, right: 0.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.rect("tab_fb_rect", ui.Box { w: .Fixed { pt: tab_w }, h: .Fixed { pt: tab_h }, style: fb_tab })
+                }
+            }
+
+            // Layer 3: Crisp vector mapping overlay (screen border, diagonal projection lines, tablet active area)
+            v.canvas_static("proj_overlay", ui.Size { w: stage_w, h: stage_h }) { mut c =>
+                // Subtle frame around the desktop screen
+                stroke_rect_c(
+                    mut c,
+                    scr_x,
+                    scr_y,
+                    scr_w,
+                    scr_h,
+                    ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(19u8, 19u8, 19u8, 0.25) },
+                )
+
+                // If screen image was unavailable, draw a minimal quiet bottom dock bar inside the dark screen
+                if s.screen_img.is_none() {
+                    fill_rect_c(
+                        mut c,
+                        scr_x + scr_w * 0.30,
+                        scr_y + scr_h - 10.0,
+                        scr_w * 0.40,
+                        4.0,
+                        ui.Color.srgb(255u8, 255u8, 255u8, 0.14),
+                    )
+                }
+
+                // Mapped region highlight on the actual desktop screen
+                let red_st = ui.canvas.StrokeStyle { width: 1.5, ink: c_primary() }
+                if is_rel {
+                    let rel_st = ui.canvas.StrokeStyle { width: 1.25, ink: ui.Color.srgb(216u8, 59u8, 56u8, 0.65) }
+                    stroke_dashed_rect_c(mut c, scr_x + 1.0, scr_y + 1.0, scr_w - 2.0, scr_h - 2.0, rel_st)
+                } else {
+                    stroke_rect_c(mut c, scr_x + 0.75, scr_y + 0.75, scr_w - 1.5, scr_h - 1.5, red_st)
+                }
+
+                // Diagonal screen-to-tablet projection lines (matching Huion HS610 manual page 16)
+                let proj_ink = if is_rel {
+                    ui.Color.srgb(143u8, 138u8, 128u8, 0.38)
+                } else {
+                    ui.Color.srgb(119u8, 116u8, 111u8, 0.62)
+                }
+                let proj_st = ui.canvas.StrokeStyle { width: 1.0, ink: proj_ink }
+                c.line(ui.canvas.Pt.new(scr_x + 1.0, scr_y + scr_h), ui.canvas.Pt.new(ax, ay), proj_st)
+                c.line(ui.canvas.Pt.new(scr_x + scr_w - 1.0, scr_y + scr_h), ui.canvas.Pt.new(ax + aw, ay), proj_st)
+
+                // Subtle reference frame for full tablet drawing surface when cropped
+                if frac_w < 0.99 || frac_h < 0.99 {
+                    stroke_rect_c(
+                        mut c,
+                        fx,
+                        fy,
+                        fw,
+                        fh,
+                        ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(252u8, 251u8, 248u8, 0.28) },
+                    )
+                }
+
+                // Active tablet working area: light 8% tint + crisp 1.5px Signal Red outline
+                fill_rect_c(mut c, ax, ay, aw, ah, ui.Color.srgb(216u8, 59u8, 56u8, 0.08))
+                if is_rel {
+                    let rel_st = ui.canvas.StrokeStyle { width: 1.5, ink: ui.Color.srgb(216u8, 59u8, 56u8, 0.72) }
+                    stroke_dashed_rect_c(mut c, ax, ay, aw, ah, rel_st)
+                } else {
+                    stroke_rect_c(mut c, ax, ay, aw, ah, red_st)
+                }
+
+                // 4 crisp square corner handles
+                draw_corner_square(mut c, ax, ay)
+                draw_corner_square(mut c, ax + aw, ay)
+                draw_corner_square(mut c, ax, ay + ah)
+                draw_corner_square(mut c, ax + aw, ay + ah)
+
+                // Subtle edge orientation notch showing active top edge for 0°/90°/180°/270°
+                draw_edge_orientation_notch(mut c, ax, ay, aw, ah, rot)
+            }
+
+            // Layer 4: Quiet centered mono metric readout in the projection gap between screen & tablet
+            let mid_label = if is_rel {
+                "Relative · Mouse mode"
+            } else {
+                "${fmt_mm(s.area.tablet_w)} × ${fmt_mm(s.area.tablet_h)} mm · ${rot}°"
+            }
+            v.row("proj_mid_lbl", ui.Box {
+                w: .Fixed { pt: stage_w },
+                h: .Fixed { pt: stage_h },
+                justify: .Center,
+                pad: ui.Insets { left: 0.0, top: scr_y + scr_h + 11.0, right: 0.0, bottom: 0.0, specified: true },
+            }) { mut v =>
+                v.text("pm_txt", mid_label, v.style(style_text(c_muted_fg(), font_mono_xs())))
+            }
+        }
+    }
+}
+
+pub fn draw_area_view(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
+    let h1_st = v.style(style_text(c_fg(), font_h1()))
+    let muted_st = v.style(style_text(c_muted_fg(), font_small()))
+    let semi_st = v.style(style_text(c_fg(), font_small_semi()))
+    let eyebrow_st = v.style(style_text(c_muted_fg(), font_mono_xs()))
+    let rule_st = v.style(ui.Style { bg: .Some(c_border()) })
+    let track_st = v.style(style_seg_track())
+
+    let rot = norm_rotation(s.area.rotation)
+    let is_abs = !eq_ignore_ascii_case(s.area.output_mode, "Relative Mode") && !eq_ignore_ascii_case(s.area.output_mode, "Relative")
+    let is_rel = !is_abs
+
+    let safe_full_w = if s.area.full_w > 1.0 { s.area.full_w } else { 254.0 }
+    let safe_full_h = if s.area.full_h > 1.0 { s.area.full_h } else { 158.75 }
+    let w_pct = ((s.area.tablet_w / safe_full_w) * 100.0 + 0.5).to_i64()
+    let h_pct = ((s.area.tablet_h / safe_full_h) * 100.0 + 0.5).to_i64()
+    let is_full = eq_ignore_ascii_case(s.area.area_mode, "Full Area") || (w_pct >= 99 && h_pct >= 99)
+    let is_ratio = eq_ignore_ascii_case(s.area.area_mode, "Screen Ratio")
+    let is_75 = !is_full && !is_ratio && w_pct >= 73 && w_pct <= 77
+    let is_50 = !is_full && !is_ratio && w_pct >= 48 && w_pct <= 52
+
+    v.col("area_page", ui.Box { max_w: 860.0, gap: 14.0 }) { mut v =>
+        // 1. Header Row
+        v.row("ar_hdr", ui.Box { align: .Center, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
+            v.col("ar_titles", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                v.text("ar_h1", "Working area", h1_st)
+                v.text("ar_sub", "Map the active tablet surface to your display.", muted_st)
+            }
+            v.row("ar_hdr_right", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                if s.area.displays.len() > 1u64 {
+                    v.row("ar_disp_seg", ui.Box { w: .Hug, gap: 2.0, style: track_st }) { mut v =>
+                        for i in 0..s.area.displays.len() {
+                            let d_lbl = s.area.displays[i]
+                            let d_ix = i.to_i64()
+                            v.button_styled("disp_$i", d_lbl, v.style(style_seg_btn(s.area.display_index == d_ix)), Msg.SelectDisplay { index: d_ix })
+                        }
+                    }
+                } else if !s.area.displays.is_empty() {
+                    v.text("disp_single", s.area.displays[0], v.style(style_text(c_muted_fg(), font_mono_xs())))
+                }
+                v.button_styled("ar_ref_top", "Refresh", v.style(style_btn_outline(false)), Msg.RefreshAreaSettings)
+            }
+        }
+
+        if !s.area.error.is_empty() {
+            let err_st = v.style(ui.Style {
+                bg: .Some(c_destructive_bg()),
+                border: .Some(c_destructive_border()),
+                border_w: 1.0,
+                radius: 8.0,
+                pad: ui.Insets.xy(12.0, 8.0),
+                fade_enter: true,
+                fade_exit: true,
+                enter_dy: -3.0,
+            })
+            v.row("ar_err", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: err_st }) { mut v =>
+                v.text("aed", s.area.error, v.style(style_text(c_destructive(), font_small_semi())))
+                v.text("aeh", "Check opentabletdriver and click Refresh.", v.style(style_text(c_destructive(), font_xs())))
+            }
+        }
+
+        // 2. Centerpiece — Vertical Real Screen → Real Tablet Projection Stage
+        v.col("ar_stage_wrap", ui.Box { gap: 0.0 }) { mut v =>
+            v.rect("ar_top_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+            draw_projection_stage(s, device, rot, is_rel, mut v)
+            v.rect("ar_bot_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+        }
+
+        // 3. Clean Segmented Controls Bar (2 compact rows)
+        v.col("ar_controls", ui.Box { gap: 12.0 }) { mut v =>
+            // Row 1: Unified segmented controls
+            v.row("ar_ctl_row1", ui.Box { align: .Start, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
+                v.col("grp_area", ui.Box { w: .Hug, gap: 5.0 }) { mut v =>
+                    v.text("ga_lbl", "AREA", eyebrow_st)
+                    v.row("ga_seg", ui.Box { w: .Hug, gap: 2.0, style: track_st }) { mut v =>
+                        v.button_styled("area_full", "Full Area", v.style(style_seg_btn(is_full)), Msg.SetAreaMode { mode: "Full Area" })
+                        v.button_styled("area_ratio", "Screen Ratio", v.style(style_seg_btn(is_ratio)), Msg.SetAreaMode { mode: "Screen Ratio" })
+                        v.button_styled("area_75", "75%", v.style(style_seg_btn(is_75)), Msg.AdjustAreaScale { scale_pct: 75 })
+                        v.button_styled("area_50", "50%", v.style(style_seg_btn(is_50)), Msg.AdjustAreaScale { scale_pct: 50 })
+                    }
+                }
+
+                v.col("grp_rot", ui.Box { w: .Hug, gap: 5.0 }) { mut v =>
+                    v.text("gr_lbl", "ROTATION", eyebrow_st)
+                    v.row("gr_seg", ui.Box { w: .Hug, gap: 2.0, style: track_st }) { mut v =>
+                        v.button_styled("rot_0", "0°", v.style(style_seg_btn(rot == 0)), Msg.SetRotation { degrees: 0 })
+                        v.button_styled("rot_90", "90°", v.style(style_seg_btn(rot == 90)), Msg.SetRotation { degrees: 90 })
+                        v.button_styled("rot_180", "180°", v.style(style_seg_btn(rot == 180)), Msg.SetRotation { degrees: 180 })
+                        v.button_styled("rot_270", "270°", v.style(style_seg_btn(rot == 270)), Msg.SetRotation { degrees: 270 })
+                    }
+                }
+
+                v.col("grp_track", ui.Box { w: .Hug, gap: 5.0 }) { mut v =>
+                    v.text("gt_lbl", "TRACKING", eyebrow_st)
+                    v.row("gt_seg", ui.Box { w: .Hug, gap: 2.0, style: track_st }) { mut v =>
+                        v.button_styled("mode_abs", "Absolute", v.style(style_seg_btn(is_abs)), Msg.SetOutputMode { mode: "Absolute Mode" })
+                        v.button_styled("mode_rel", "Mouse", v.style(style_seg_btn(is_rel)), Msg.SetOutputMode { mode: "Relative Mode" })
+                    }
+                }
+            }
+
+            v.rect("ar_ctl_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+
+            // Row 2: Inline switches left · status + Apply right
+            v.row("ar_ctl_row2", ui.Box { align: .Center, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
+                v.row("ar_switches", ui.Box { w: .Hug, align: .Center, gap: 18.0 }) { mut v =>
+                    v.row("sw_asp_grp", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+                        draw_switch(mut v, "sw_aspect", s.area.lock_aspect_ratio, Msg.ToggleAspectLock)
+                        v.text("asp_t", "Aspect lock", semi_st)
+                    }
+                    v.row("sw_clp_grp", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+                        draw_switch(mut v, "sw_clip", s.area.clipping, Msg.ToggleClipping)
+                        v.text("clp_t", "Clipping", semi_st)
+                    }
+                    v.row("sw_lim_grp", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
+                        draw_switch(mut v, "sw_limit", s.area.area_limiting, Msg.ToggleAreaLimiting)
+                        v.text("lim_t", "Area limiting", semi_st)
+                    }
+                }
+
+                v.row("ar_foot_r", ui.Box { w: .Hug, align: .Center, gap: 12.0 }) { mut v =>
+                    if s.area.dirty {
+                        v.row("ar_dirty_grp", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                            v.rect("ar_dirty_dot", ui.Box {
+                                w: .Fixed { pt: 6.0 },
+                                h: .Fixed { pt: 6.0 },
+                                style: v.style(ui.Style { bg: .Some(c_primary()), radius: 3.0 }),
+                            })
+                            v.text("ar_dirty_txt", "Pending changes", v.style(style_text(c_fg(), font_small_semi())))
+                        }
+                    } else if !s.area.notice.is_empty() {
+                        v.text("ar_notice_txt", s.area.notice, v.style(style_text(c_success(), font_small_semi())))
+                    } else {
+                        v.text("ar_clean_txt", "Synced with OpenTabletDriver", muted_st)
+                    }
+
+                    v.button_styled("ar_apply", "Apply", v.style(style_btn_primary(s.area.dirty)), Msg.ApplyAreaSettings)
+                }
+            }
+        }
+    }
+}

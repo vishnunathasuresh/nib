@@ -10,7 +10,7 @@ using OpenTabletDriver.Plugin.Tablet;
 namespace Hs610Controls;
 
 [PluginName("HS610 Controls")]
-[SupportedPlatform(PluginPlatform.Linux)]
+[SupportedPlatform(PluginPlatform.Windows | PluginPlatform.Linux | PluginPlatform.MacOS)]
 [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]
 public sealed class Hs610ControlsFilter : IPositionedPipelineElement<IDeviceReport>, IDisposable
 {
@@ -28,8 +28,8 @@ public sealed class Hs610ControlsFilter : IPositionedPipelineElement<IDeviceRepo
 
     private Hs610ControlsEngine? _engine;
     private ConfigMonitor? _config;
-    private HyprlandFocusTracker? _focus;
-    private NotifySendRingModeNotifier? _ringModeNotifier;
+    private IFocusTracker? _focus;
+    private PlatformRingModeNotifier? _ringModeNotifier;
     private bool _disposed;
 
     public PipelinePosition Position => PipelinePosition.PreTransform;
@@ -42,11 +42,12 @@ public sealed class Hs610ControlsFilter : IPositionedPipelineElement<IDeviceRepo
         if (_engine != null || _disposed)
             return;
 
-        _ringModeNotifier = new NotifySendRingModeNotifier();
+        _ringModeNotifier = new PlatformRingModeNotifier(Tablet?.Properties?.Name);
         _engine = new Hs610ControlsEngine(new OtdInputSink(Keyboard, Mouse, Scroll), _ringModeNotifier);
         _engine.SetTablet(Tablet);
-        _config = new ConfigMonitor();
-        _focus = new HyprlandFocusTracker();
+        _config = new ConfigMonitor(tabletName: Tablet?.Properties?.Name);
+        _config.SetTablet(Tablet);
+        _focus = PlatformFocusTracker.Create();
         _engine.UpdateContext(_config.Current, _focus.Current);
         _config.Changed += OnConfigChanged;
         _focus.Changed += OnFocusChanged;
@@ -58,6 +59,8 @@ public sealed class Hs610ControlsFilter : IPositionedPipelineElement<IDeviceRepo
     {
         if (report != null && _engine != null && _config != null && _focus != null)
         {
+            _ringModeNotifier?.SetTabletName(Tablet?.Properties?.Name);
+            _config.SetTablet(Tablet);
             _engine.SetTablet(Tablet);
             _engine.Process(report, _config.Current, _focus.Current);
         }

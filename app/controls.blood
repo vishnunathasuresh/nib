@@ -1,0 +1,156 @@
+namespace tablet_controls
+
+@derive(Eq, Show, Copy)
+pub enum ControlGroup {
+    PressKeys
+    TouchRing
+    SoftKeys
+}
+
+@derive(Eq, Show, Copy)
+pub enum RingDirection {
+    Normal
+    Reverse
+}
+
+@derive(Eq, Show)
+pub struct PointerAction {
+    pub value: str
+    pub label: str
+}
+
+pub fn pointer_actions() -> Vec<PointerAction> {
+    [
+        PointerAction { value: "MouseLeft", label: "Left click" },
+        PointerAction { value: "MouseMiddle", label: "Middle click" },
+        PointerAction { value: "MouseRight", label: "Right click" },
+        PointerAction { value: "ScrollUp", label: "Scroll up" },
+        PointerAction { value: "ScrollDown", label: "Scroll down" },
+    ]
+}
+
+pub fn group_label(g: ControlGroup) -> str {
+    match g {
+        .PressKeys => "Press keys"
+        .TouchRing => "Touch ring"
+        .SoftKeys => "Soft keys"
+    }
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    std.text.from_utf8_slice(out.view_of()) catch { _ => s.clone() }
+}
+
+pub fn eq_ignore_ascii_case(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        let la = if ba >= 65u8 && ba <= 90u8 { ba + 32u8 } else { ba }
+        let lb = if bb >= 65u8 && bb <= 90u8 { bb + 32u8 } else { bb }
+        if la != lb { return false }
+    }
+    true
+}
+
+pub fn action_label(value: str) -> str {
+    let trimmed = value.trim()
+    if trimmed.is_empty() { return "Unassigned" }
+    let actions = pointer_actions()
+    for i in 0..actions.len() {
+        if eq_ignore_ascii_case(actions[i].value, trimmed) {
+            return actions[i].label.clone()
+        }
+    }
+    trimmed
+        .replace("Control", "Ctrl")
+        .replace("Application", "Super")
+        .replace("LeftBracket", "[")
+        .replace("RightBracket", "]")
+        .replace("+", " + ")
+}
+
+pub fn is_pointer_action(value: str) -> bool {
+    let trimmed = value.trim()
+    let actions = pointer_actions()
+    for i in 0..actions.len() {
+        if eq_ignore_ascii_case(actions[i].value, trimmed) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn ring_cw_key(mode_id: str) -> str {
+    "ring.$mode_id.cw"
+}
+
+pub fn ring_ccw_key(mode_id: str) -> str {
+    "ring.$mode_id.ccw"
+}
+
+/// Convert a Blood `ui.KeyIn` + `ui.Mods` press into an OpenTabletDriver key chord string.
+/// Note: on Linux, Blood maps Ctrl -> `mods.cmd` and Super -> `mods.ctrl`.
+pub fn shortcut_from_key(k: ui.KeyIn, mods: ui.Mods) -> Option<str> {
+    let base: str = match k {
+        .Escape => "Escape"
+        .Tab => "Tab"
+        .Enter => "Enter"
+        .Backspace => "Backspace"
+        .Delete => "Delete"
+        .Home => "Home"
+        .End => "End"
+        .PageUp => "PageUp"
+        .PageDown => "PageDown"
+        .Left => "Left"
+        .Right => "Right"
+        .Up => "Up"
+        .Down => "Down"
+        .Char { ch } => {
+            if ch == 32u32 { "Space" }
+            else if ch >= 97u32 && ch <= 122u32 {
+                let b = (ch - 32u32).to_u8()
+                std.text.from_utf8_slice([b]) catch { _ => "" }
+            }
+            else if ch >= 65u32 && ch <= 90u32 {
+                let b = ch.to_u8()
+                std.text.from_utf8_slice([b]) catch { _ => "" }
+            }
+            else if ch >= 48u32 && ch <= 57u32 {
+                let d = (ch - 48u32).to_u64()
+                "D$d"
+            }
+            else if ch == 96u32 || ch == 126u32 { "Grave" }
+            else if ch == 91u32 || ch == 123u32 { "LeftBracket" }
+            else if ch == 93u32 || ch == 125u32 { "RightBracket" }
+            else if ch == 47u32 || ch == 63u32 { "Slash" }
+            else if ch == 46u32 || ch == 62u32 { "Period" }
+            else if ch == 44u32 || ch == 60u32 { "Comma" }
+            else if ch == 45u32 || ch == 95u32 { "Minus" }
+            else if ch == 61u32 || ch == 43u32 { "Equal" }
+            else if ch == 59u32 || ch == 58u32 { "Semicolon" }
+            else if ch == 39u32 || ch == 34u32 { "Quote" }
+            else if ch == 92u32 || ch == 124u32 { "Backslash" }
+            else { "" }
+        }
+        _ => ""
+    }
+    if base.is_empty() { return .None }
+    let parts: Vec<str> = []
+    // On Linux, ui.Mods.cmd corresponds to Ctrl, and ui.Mods.ctrl corresponds to Super.
+    if mods.cmd { parts.push("Control") }
+    if mods.opt { parts.push("Alt") }
+    if mods.shift { parts.push("Shift") }
+    if mods.ctrl { parts.push("Application") }
+    parts.push(base)
+    .Some(std.text.join(parts, "+"))
+}

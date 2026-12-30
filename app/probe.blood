@@ -1,0 +1,587 @@
+namespace tablet_controls
+
+pub const USB_SYSFS_ROOT: str = "/sys/bus/usb/devices"
+
+@derive(Eq, Show)
+pub struct DeviceStatus {
+    pub connected: bool = false
+    pub filter_loaded: bool = false
+    pub running_apps: Vec<str> = []
+}
+
+@derive(Eq, Show, Copy)
+pub enum DriverPluginKind {
+    Filter
+    Tool
+}
+
+@derive(Eq, Show)
+pub struct DriverPluginEntry {
+    pub id: str
+    pub name: str
+    pub enabled: bool
+}
+
+@derive(Eq, Show)
+pub struct DriverPluginChange {
+    pub kind: DriverPluginKind
+    pub id: str
+    pub enabled: bool
+}
+
+@derive(Eq, Show)
+pub struct DriverPluginSnapshot {
+    pub packages: Vec<str> = []
+    pub filters: Vec<DriverPluginEntry> = []
+    pub tools: Vec<DriverPluginEntry> = []
+    pub tablet_profile_available: bool = false
+}
+
+pub fn demo_plugin_snapshot(device: DeviceSpec) -> DriverPluginSnapshot {
+    DriverPluginSnapshot {
+        packages: [device.otd.plugin_package.clone()],
+        filters: [
+            DriverPluginEntry {
+                id: device.otd.filter_id.clone(),
+                name: device.otd.filter_name.clone(),
+                enabled: true,
+            },
+        ],
+        tools: [],
+        tablet_profile_available: true,
+    }
+}
+
+priv fn trim_hex(s: str) -> str {
+    let t = s.trim()
+    if t.starts_with("0x") || t.starts_with("0X") {
+        let rest = t[2..t.len()]
+        rest.clone()
+    } else {
+        t
+    }
+}
+
+pub fn probe_usb_connected(sysfs_root: str, usb: UsbSpec) -> bool needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(sysfs_root) catch { _ => return false }
+    for i in 0..entries.len() {
+        let dir = "$sysfs_root/${entries[i].name}"
+        let vid = std.sys.Fs.read_text("$dir/idVendor") catch { _ => continue }
+        if !eq_ignore_ascii_case(trim_hex(vid), usb.vendor_id) { continue }
+        let pid = std.sys.Fs.read_text("$dir/idProduct") catch { _ => continue }
+        let pid_clean = trim_hex(pid)
+        let pid_match = false
+        for j in 0..usb.product_ids.len() {
+            if eq_ignore_ascii_case(pid_clean, usb.product_ids[j]) {
+                pid_match = true
+                break
+            }
+        }
+        if !pid_match { continue }
+        if usb.product_names.is_empty() { return true }
+        let prod = std.sys.Fs.read_text("$dir/product") catch { _ => continue }
+        let prod_clean = prod.trim()
+        for j in 0..usb.product_names.len() {
+            if eq_ignore_ascii_case(prod_clean, usb.product_names[j]) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn run_cmd(prog: str, args: Vec<str>, timeout_ms: u64) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd = std.sys.command(prog)
+    for i in 0..args.len() {
+        std.sys.arg(mut cmd, args[i])
+    }
+    std.sys.timeout(mut cmd, timeout_ms * 1000000u64)
+    let out = std.sys.Process.run(cmd) catch { _ => return .None }
+    .Some(out)
+}
+
+priv fn exit_ok(out: std.sys.Output) -> bool {
+    !out.timed_out && out.status == std.sys.Exit.Code { code: 0u8 }
+}
+
+pub fn parse_hyprland_clients(json_text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let raw = std.bytes.of_str(json_text)
+    let c = std.json.Cursor.new(raw.view_of())
+    try {
+        while c.next_elem()? is .Some(el) {
+            let cls = el.str_or("class", "") catch { _ => "" }
+            if !cls.is_empty() { push_unique_ci(mut out, cls) }
+            let init_cls = el.str_or("initialClass", "") catch { _ => "" }
+            if !init_cls.is_empty() { push_unique_ci(mut out, init_cls) }
+        }
+    } catch { _ => () }
+    out
+}
+
+priv fn push_unique_ci(mut list: Vec<str>, item: str) {
+    for i in 0..list.len() {
+        if eq_ignore_ascii_case(list[i], item) { return }
+    }
+    list.push(item.clone())
+}
+
+pub fn probe_status(device: DeviceSpec) -> DeviceStatus needs { std.sys.Fs, std.sys.Process } {
+    let os = std.os.target_os()
+    let connected = if os == 0u8 {
+        probe_usb_connected(USB_SYSFS_ROOT, device.usb)
+    } else {
+        // macOS / Windows: query otd detect / getfilters to verify live tablet connection
+        match run_cmd("otd", ["getfilters", device.otd.tablet_name.clone()], 1200u64) {
+            .Some(o) => exit_ok(o)
+            .None => false
+        }
+    }
+    let filter_loaded = false
+    if run_cmd("otd", ["getfilters", device.otd.tablet_name.clone()], 900u64) is .Some(out) {
+        if exit_ok(out) {
+            let lower_out = ascii_lower(out.stdout)
+            let needle_name = ascii_lower(device.otd.filter_name)
+            let needle_id = ascii_lower(device.otd.filter_id)
+            if lower_out.contains(needle_name) || lower_out.contains(needle_id) {
+                filter_loaded = true
+            }
+        }
+    }
+    let running_apps: Vec<str> = []
+    if os == 0u8 {
+        if run_cmd("hyprctl", ["-j", "clients"], 900u64) is .Some(out) {
+            if exit_ok(out) {
+                running_apps = parse_hyprland_clients(out.stdout)
+            }
+        }
+    } else if os == 1u8 {
+        if run_cmd("osascript", ["-e", "tell application \"System Events\" to get name of every process whose background only is false"], 1200u64) is .Some(out) {
+            if exit_ok(out) {
+                let parts = out.stdout.split(",")
+                for i in 0..parts.len() {
+                    let name = parts[i].trim()
+                    if !name.is_empty() { push_unique_ci(mut running_apps, name) }
+                }
+            }
+        }
+    }
+    DeviceStatus { connected, filter_loaded, running_apps }
+}
+
+pub fn discover_otd_tablets() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let out: Vec<str> = []
+    let tmp_path = private_otd_export_path()
+    defer { let _ = std.sys.Fs.remove(tmp_path) catch { _ => () } }
+    let save_ok = match run_cmd("otd", ["save", tmp_path.clone()], 3000u64) {
+        .Some(o) => exit_ok(o)
+        .None => false
+    }
+    if !save_ok { return out }
+    let export_text = std.sys.Fs.read_text(tmp_path) catch { _ => "" }
+    if export_text.is_empty() { return out }
+    let raw = std.bytes.of_str(export_text)
+    let root = std.json.Cursor.new(raw.view_of())
+    if (root.opt_field("Profiles") catch { _ => .None }) is .Some(profs) {
+        let it = profs
+        while (it.next_elem() catch { _ => .None }) is .Some(pr) {
+            let tname = pr.str_or("Tablet", "") catch { _ => "" }
+            if !tname.is_empty() { push_unique_ci(mut out, tname) }
+        }
+    }
+    out
+}
+
+pub fn read_area_config(device: DeviceSpec) -> Result<AreaConfig, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let cfg = AreaConfig {}
+    if run_cmd("otd", ["listdisplays"], 3000u64) is .Some(out) {
+        if exit_ok(out) {
+            let ds: Vec<str> = []
+            let lines = out.stdout.lines()
+            for i in 0..lines.len() {
+                let l = lines[i].trim()
+                if !l.is_empty() { ds.push(l) }
+            }
+            if !ds.is_empty() { cfg.displays = move ds }
+        }
+    }
+    if run_cmd("otd", ["getoutputmode", device.otd.tablet_name.clone()], 3000u64) is .Some(out) {
+        if exit_ok(out) {
+            let lower = ascii_lower(out.stdout)
+            if lower.contains("relative") { cfg.output_mode = "Relative Mode" }
+            else { cfg.output_mode = "Absolute Mode" }
+        }
+    }
+    let tmp_path = private_otd_export_path()
+    defer { let _ = std.sys.Fs.remove(tmp_path) catch { _ => () } }
+    let save_ok = match run_cmd("otd", ["save", tmp_path.clone()], 5000u64) {
+        .Some(o) => exit_ok(o)
+        .None => false
+    }
+    if save_ok {
+        let export_text = std.sys.Fs.read_text(tmp_path) catch { _ => "" }
+        if !export_text.is_empty() {
+            let raw = std.bytes.of_str(export_text)
+            let root = std.json.Cursor.new(raw.view_of())
+            if (root.opt_field("Profiles") catch { _ => .None }) is .Some(profs) {
+                let it = profs
+                while (it.next_elem() catch { _ => .None }) is .Some(pr) {
+                    let tname = pr.str_or("Tablet", "") catch { _ => "" }
+                    if eq_ignore_ascii_case(tname, device.otd.tablet_name) {
+                        if (pr.opt_field("AbsoluteModeSettings") catch { _ => .None }) is .Some(ams) {
+                            cfg.lock_aspect_ratio = ams.bool_or("LockAspectRatio", true) catch { _ => true }
+                            cfg.clipping = ams.bool_or("EnableClipping", true) catch { _ => true }
+                            cfg.area_limiting = ams.bool_or("EnableAreaLimiting", false) catch { _ => false }
+                            if (ams.opt_field("Tablet") catch { _ => .None }) is .Some(ta) {
+                                cfg.tablet_w = ta.f64_or("Width", 254.0) catch { _ => 254.0 }
+                                cfg.tablet_h = ta.f64_or("Height", 158.75) catch { _ => 158.75 }
+                                cfg.tablet_x = ta.f64_or("X", 127.0) catch { _ => 127.0 }
+                                cfg.tablet_y = ta.f64_or("Y", 79.375) catch { _ => 79.375 }
+                                let rot = ta.f64_or("Rotation", 0.0) catch { _ => 0.0 }
+                                cfg.rotation = (rot + 0.5).to_i64()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .Ok(cfg)
+}
+
+pub fn apply_area_config(device: DeviceSpec, cfg: AreaConfig) -> Result<AreaConfig, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let tname = device.otd.tablet_name
+    let mode_path = if eq_ignore_ascii_case(cfg.output_mode, "Relative Mode") {
+        "OpenTabletDriver.Desktop.Output.RelativeMode"
+    } else {
+        "OpenTabletDriver.Desktop.Output.AbsoluteMode"
+    }
+    let _ = run_cmd("otd", ["setoutputmode", tname.clone(), mode_path], 5000u64)
+    let _ = run_cmd("otd", ["settabletarea", tname.clone(), "${cfg.tablet_w}", "${cfg.tablet_h}", "${cfg.tablet_x}", "${cfg.tablet_y}", "${cfg.rotation}"], 5000u64)
+    let _ = run_cmd("otd", ["setlockaspectratio", tname.clone(), if cfg.lock_aspect_ratio { "true" } else { "false" }], 5000u64)
+    let _ = run_cmd("otd", ["setenableclipping", tname.clone(), if cfg.clipping { "true" } else { "false" }], 5000u64)
+    let _ = run_cmd("otd", ["setenablearealimiting", tname.clone(), if cfg.area_limiting { "true" } else { "false" }], 5000u64)
+    if cfg.display_index >= 0 {
+        let _ = run_cmd("otd", ["maptodisplayindex", tname.clone(), "${cfg.display_index}"], 5000u64)
+    }
+    match run_cmd("otd", ["save-defaults"], 5000u64) {
+        .Some(o) if exit_ok(o) => ()
+        _ => return .Err("Working area applied, but otd save-defaults failed.")
+    }
+    read_area_config(device)
+}
+
+pub fn parse_otd_packages(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if !line.is_empty() { out.push(line) }
+    }
+    out
+}
+
+pub fn parse_otd_type_list(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if text.trim() == "No types found" { return out }
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() { continue }
+        if line.ends_with("]") {
+            let found_idx: Option<u64> = try {
+                let idx = line.find(" [")?
+                Option<u64>.Some(idx)
+            } catch { _ => Option<u64>.None }
+            if found_idx is .Some(idx) {
+                let id = line[0..idx].clone()
+                let name = line[(idx + 2u64)..(line.len() - 1u64)].clone()
+                out.push((id, name))
+                continue
+            }
+        }
+        out.push((line.clone(), line))
+    }
+    out
+}
+
+priv fn parse_enabled_paths(c: std.json.Cursor) -> Vec<str> {
+    let out: Vec<str> = []
+    let it = c
+    try {
+        while it.next_elem()? is .Some(el) {
+            let enabled = el.bool_or("Enable", false) catch { _ => false }
+            if enabled {
+                let path = el.str_or("Path", "") catch { _ => "" }
+                if !path.is_empty() { out.push(path) }
+            }
+        }
+    } catch { _ => () }
+    out
+}
+
+priv fn contains_exact(list: Vec<str>, item: str) -> bool {
+    for i in 0..list.len() {
+        if list[i] == item { return true }
+    }
+    false
+}
+
+priv fn private_temp_path(prefix: str, ext: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
+    let os = std.os.target_os()
+    let base = if os == 2u8 {
+        match std.sys.Env.var_non_empty("TEMP") {
+            .Some(v) => "$v\\tablet-controls"
+            .None => match std.sys.Env.var_non_empty("LOCALAPPDATA") {
+                .Some(v) => "$v\\tablet-controls"
+                .None => "."
+            }
+        }
+    } else if os == 1u8 {
+        match std.sys.Env.var_non_empty("TMPDIR") {
+            .Some(v) => "$v/tablet-controls"
+            .None => match std.sys.Env.var_non_empty("HOME") {
+                .Some(h) => "$h/Library/Caches/tablet-controls"
+                .None => "/tmp"
+            }
+        }
+    } else {
+        match std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") {
+            .Some(v) => "$v/tablet-controls"
+            .None => match std.sys.Env.var_non_empty("XDG_CONFIG_HOME") {
+                .Some(v) => "$v/tablet-controls"
+                .None => match std.sys.Env.var_non_empty("HOME") {
+                    .Some(h) => "$h/.config/tablet-controls"
+                    .None => "/tmp"
+                }
+            }
+        }
+    }
+    let _ = std.sys.Fs.make_dir_all(base) catch { _ => () }
+    let raw = std.sys.Random.bytes(8u64) catch { _ => Vec.filled(8u64, 0u8) }
+    let hex = "0123456789abcdef"
+    let nonce_b = std.bytes.Bytes.with_capacity(16u64)
+    for i in 0..raw.len() {
+        let b = raw[i].to_u64()
+        nonce_b.push_byte(hex.byte(b >> 4u64))
+        nonce_b.push_byte(hex.byte(b & 15u64))
+    }
+    let nonce = std.text.from_utf8_slice(nonce_b.view_of()) catch { _ => "0" }
+    let sep = if os == 2u8 { "\\" } else { "/" }
+    "$base${sep}.$prefix-$nonce.$ext"
+}
+
+priv fn private_otd_export_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
+    private_temp_path("otd-export", "json")
+}
+
+priv fn try_capture_cmd(prog: str, args: Vec<str>, out_path: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    match run_cmd(prog, args, 4000u64) {
+        .Some(o) if exit_ok(o) => {
+            let bytes = std.sys.Fs.read_regular_bounded(out_path, 32u64 * 1024u64 * 1024u64) catch { _ => return false }
+            bytes.len() > 64u64
+        }
+        _ => false
+    }
+}
+
+pub fn capture_screen_preview() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let out_path = private_temp_path("screen-preview", "png")
+    let os = std.os.target_os()
+    let ok = if os == 1u8 {
+        try_capture_cmd("screencapture", ["-x", "-t", "png", out_path.clone()], out_path)
+    } else if os == 2u8 {
+        let ps = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $$bmp=New-Object System.Drawing.Bitmap($$b.Width,$$b.Height); $$g=[System.Drawing.Graphics]::FromImage($$bmp); $$g.CopyFromScreen($$b.Location,[System.Drawing.Point]::Empty,$$b.Size); $$bmp.Save('$out_path',[System.Drawing.Imaging.ImageFormat]::Png); $$g.Dispose(); $$bmp.Dispose()"
+        try_capture_cmd("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], out_path)
+    } else {
+        if try_capture_cmd("grim", ["-s", "0.4", out_path.clone()], out_path) {
+            true
+        } else if try_capture_cmd("spectacle", ["-b", "-n", "-o", out_path.clone()], out_path) {
+            true
+        } else if try_capture_cmd("gnome-screenshot", ["-f", out_path.clone()], out_path) {
+            true
+        } else if try_capture_cmd("scrot", [out_path.clone()], out_path) {
+            true
+        } else {
+            try_capture_cmd("import", ["-window", "root", out_path.clone()], out_path)
+        }
+    }
+    if ok {
+        .Some(out_path)
+    } else {
+        let _ = std.sys.Fs.remove(out_path) catch { _ => () }
+        .None
+    }
+}
+
+pub fn list_driver_plugins(device: DeviceSpec) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let pkg_out = match run_cmd("otd", ["listplugins"], 5000u64) {
+        .Some(o) if exit_ok(o) => o.stdout
+        _ => return .Err("Could not query OpenTabletDriver (is otd-daemon running?)")
+    }
+    let flt_out = match run_cmd("otd", ["listfilters"], 5000u64) {
+        .Some(o) if exit_ok(o) => o.stdout
+        _ => return .Err("Could not list OpenTabletDriver filters.")
+    }
+    let tool_out = match run_cmd("otd", ["listtools"], 5000u64) {
+        .Some(o) if exit_ok(o) => o.stdout
+        _ => return .Err("Could not list OpenTabletDriver tools.")
+    }
+
+    let tmp_path = private_otd_export_path()
+    defer {
+        let _ = std.sys.Fs.remove(tmp_path) catch { _ => () }
+    }
+    let save_ok = match run_cmd("otd", ["save", tmp_path.clone()], 5000u64) {
+        .Some(o) => exit_ok(o)
+        .None => false
+    }
+    if !save_ok {
+        return .Err("Could not export OpenTabletDriver active configuration.")
+    }
+    let export_text = std.sys.Fs.read_text(tmp_path) catch {
+        _ => return .Err("Could not read OpenTabletDriver export.")
+    }
+
+    let enabled_filters: Vec<str> = []
+    let enabled_tools: Vec<str> = []
+    let profile_avail = false
+
+    let export_raw = std.bytes.of_str(export_text)
+    let root = std.json.Cursor.new(export_raw.view_of())
+    if (root.opt_field("Profiles") catch { _ => .None }) is .Some(profs) {
+        let it = profs
+        while (it.next_elem() catch { _ => .None }) is .Some(pr) {
+            let tname = pr.str_or("Tablet", "") catch { _ => "" }
+            if eq_ignore_ascii_case(tname, device.otd.tablet_name) {
+                profile_avail = true
+                if (pr.opt_field("Filters") catch { _ => .None }) is .Some(fc) {
+                    enabled_filters = parse_enabled_paths(fc)
+                }
+            }
+        }
+    }
+    if (root.opt_field("Tools") catch { _ => .None }) is .Some(tc) {
+        enabled_tools = parse_enabled_paths(tc)
+    }
+
+    let raw_filters = parse_otd_type_list(flt_out)
+    let filters: Vec<DriverPluginEntry> = []
+    for i in 0..raw_filters.len() {
+        let (id, name) = raw_filters[i]
+        filters.push(DriverPluginEntry { id: id.clone(), name: name.clone(), enabled: contains_exact(enabled_filters, id) })
+    }
+    let raw_tools = parse_otd_type_list(tool_out)
+    let tools: Vec<DriverPluginEntry> = []
+    for i in 0..raw_tools.len() {
+        let (id, name) = raw_tools[i]
+        tools.push(DriverPluginEntry { id: id.clone(), name: name.clone(), enabled: contains_exact(enabled_tools, id) })
+    }
+
+    .Ok(DriverPluginSnapshot {
+        packages: parse_otd_packages(pkg_out),
+        filters,
+        tools,
+        tablet_profile_available: profile_avail,
+    })
+}
+
+pub fn apply_driver_plugin_changes(device: DeviceSpec, changes: Vec<DriverPluginChange>) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let en_f: Vec<str> = []
+    let dis_f: Vec<str> = []
+    let en_t: Vec<str> = []
+    let dis_t: Vec<str> = []
+    for i in 0..changes.len() {
+        let ch = changes[i]
+        match ch.kind {
+            .Filter => if ch.enabled { en_f.push(ch.id.clone()) } else { dis_f.push(ch.id.clone()) }
+            .Tool => if ch.enabled { en_t.push(ch.id.clone()) } else { dis_t.push(ch.id.clone()) }
+        }
+    }
+    if !en_f.is_empty() {
+        let args: Vec<str> = ["enabletabletfilters", device.otd.tablet_name.clone()]
+        for i in 0..en_f.len() { args.push(en_f[i].clone()) }
+        match run_cmd("otd", args, 5000u64) {
+            .Some(o) if exit_ok(o) => ()
+            _ => return .Err("Failed to enable tablet filters in OpenTabletDriver.")
+        }
+    }
+    if !dis_f.is_empty() {
+        let args: Vec<str> = ["disabletabletfilters", device.otd.tablet_name.clone()]
+        for i in 0..dis_f.len() { args.push(dis_f[i].clone()) }
+        match run_cmd("otd", args, 5000u64) {
+            .Some(o) if exit_ok(o) => ()
+            _ => return .Err("Failed to disable tablet filters in OpenTabletDriver.")
+        }
+    }
+    if !en_t.is_empty() {
+        let args: Vec<str> = ["enabletools"]
+        for i in 0..en_t.len() { args.push(en_t[i].clone()) }
+        match run_cmd("otd", args, 5000u64) {
+            .Some(o) if exit_ok(o) => ()
+            _ => return .Err("Failed to enable tools in OpenTabletDriver.")
+        }
+    }
+    if !dis_t.is_empty() {
+        let args: Vec<str> = ["disabletools"]
+        for i in 0..dis_t.len() { args.push(dis_t[i].clone()) }
+        match run_cmd("otd", args, 5000u64) {
+            .Some(o) if exit_ok(o) => ()
+            _ => return .Err("Failed to disable tools in OpenTabletDriver.")
+        }
+    }
+    let refreshed = match list_driver_plugins(device) {
+        .Ok(snap) => snap
+        .Err(err) => return .Err("Plugin changes were sent, but readback failed before saving defaults: $err")
+    }
+    for i in 0..changes.len() {
+        let ch = changes[i]
+        let list = match ch.kind {
+            .Filter => refreshed.filters
+            .Tool => refreshed.tools
+        }
+        let matched = false
+        for j in 0..list.len() {
+            if list[j].id == ch.id && list[j].enabled == ch.enabled {
+                matched = true
+                break
+            }
+        }
+        if !matched {
+            return .Err("OpenTabletDriver readback did not match requested state for '${ch.id}'; defaults were not saved.")
+        }
+    }
+    match run_cmd("otd", ["save-defaults"], 5000u64) {
+        .Some(o) if exit_ok(o) => ()
+        _ => return .Err("Plugin changes are active, but otd save-defaults failed.")
+    }
+    .Ok(refreshed)
+}
+
+pub fn uninstall_driver_plugin(device: DeviceSpec, package_name: str) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let trimmed = package_name.trim()
+    if trimmed.is_empty() || trimmed.starts_with("-") || trimmed.contains("/") || trimmed.contains("..") {
+        return .Err("Invalid OpenTabletDriver plugin package name.")
+    }
+    match run_cmd("otd", ["uninstallplugin", trimmed.clone()], 15000u64) {
+        .Some(o) if exit_ok(o) => ()
+        _ => return .Err("OpenTabletDriver could not remove package '$trimmed'.")
+    }
+    list_driver_plugins(device)
+}
+
+pub fn install_driver_plugin_zip(device: DeviceSpec, zip_path: str) -> Result<DriverPluginSnapshot, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let trimmed = zip_path.trim()
+    if !trimmed.starts_with("/") || !trimmed.ends_with(".zip") {
+        return .Err("Provide an absolute path to a .zip OpenTabletDriver plugin archive.")
+    }
+    match run_cmd("otd", ["installplugin", trimmed], 20000u64) {
+        .Some(o) if exit_ok(o) => {
+            if o.stdout.contains("Unable to install plugin") {
+                return .Err("OpenTabletDriver declined the plugin archive.")
+            }
+        }
+        _ => return .Err("OpenTabletDriver plugin installation failed.")
+    }
+    list_driver_plugins(device)
+}

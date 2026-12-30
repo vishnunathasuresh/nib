@@ -62,45 +62,81 @@ internal sealed class NullRingModeNotifier : IRingModeNotifier
     }
 }
 
-internal sealed class NotifySendRingModeNotifier : IRingModeNotifier, IDisposable
+internal sealed class PlatformRingModeNotifier : IRingModeNotifier, IDisposable
 {
-    private const string Title = "HS610 Controls";
-    private readonly Channel<RingMode> _pending = Channel.CreateBounded<RingMode>(
-        new BoundedChannelOptions(1)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-            SingleWriter = false,
-        });
-    private readonly CancellationTokenSource _stop = new();
-    private readonly Task _worker;
+    private const string DefaultTitle = "HS610 Controls";
+    private readonly Channel<NotificationMessage>? _pending;
+    private readonly CancellationTokenSource? _stop;
+    private readonly Task? _worker;
+    private string _title = DefaultTitle;
+    private string? _lastTabletName;
 
-    public NotifySendRingModeNotifier()
+    public PlatformRingModeNotifier(string? tabletName = null)
     {
+        SetTabletName(tabletName);
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            return;
+
+        _pending = Channel.CreateBounded<NotificationMessage>(
+            new BoundedChannelOptions(1)
+            {
+                FullMode = BoundedChannelFullMode.DropOldest,
+                SingleReader = true,
+                SingleWriter = false,
+            });
+        _stop = new CancellationTokenSource();
         _worker = Task.Run(NotifyAsync);
+    }
+
+    public void SetTabletName(string? tabletName)
+    {
+        if (string.Equals(Volatile.Read(ref _lastTabletName), tabletName, StringComparison.Ordinal))
+            return;
+
+        var cleaned = string.IsNullOrWhiteSpace(tabletName) ? null : tabletName.Trim();
+        var nextTitle = cleaned == null || cleaned.Contains("HS610", StringComparison.OrdinalIgnoreCase)
+            ? DefaultTitle
+            : $"{cleaned} Controls";
+        Volatile.Write(ref _lastTabletName, tabletName);
+        Volatile.Write(ref _title, nextTitle);
     }
 
     public void Notify(RingMode mode)
     {
-        _pending.Writer.TryWrite(mode);
+        if (_pending == null)
+            return;
+        _pending.Writer.TryWrite(new NotificationMessage(Volatile.Read(ref _title), mode));
+    }
+
+    internal static string BuildMacOsNotificationScript(string title, string message)
+    {
+        return $"display notification \"{EscapeAppleScript(message)}\" with title \"{EscapeAppleScript(title)}\"";
+    }
+
+    private static string EscapeAppleScript(string value)
+    {
+        return value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", " ", StringComparison.Ordinal)
+            .Replace("\n", " ", StringComparison.Ordinal);
     }
 
     private async Task NotifyAsync()
     {
+        if (_pending == null || _stop == null)
+            return;
+
         try
         {
-            await foreach (var mode in _pending.Reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
+            await foreach (var notification in _pending.Reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
             {
                 try
                 {
-                    var startInfo = new ProcessStartInfo
-                    {
-                        FileName = "notify-send",
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                    };
-                    startInfo.ArgumentList.Add(Title);
-                    startInfo.ArgumentList.Add(mode.DisplayName());
+                    var startInfo = CreateStartInfo(notification.Title, notification.Mode.DisplayName());
+                    if (startInfo == null)
+                        continue;
+
                     using var process = Process.Start(startInfo);
                     if (process == null)
                         continue;
@@ -108,8 +144,8 @@ internal sealed class NotifySendRingModeNotifier : IRingModeNotifier, IDisposabl
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
                 {
-                    // Notifications are best-effort. A missing user-session bus or
-                    // notify-send must never affect the report path.
+                    // Notifications are best-effort. A missing user-session bus,
+                    // notify-send, or osascript must never affect the report path.
                 }
             }
         }
@@ -118,17 +154,50 @@ internal sealed class NotifySendRingModeNotifier : IRingModeNotifier, IDisposabl
         }
     }
 
+    private static ProcessStartInfo? CreateStartInfo(string title, string message)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "notify-send",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add(title);
+            startInfo.ArgumentList.Add(message);
+            return startInfo;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "osascript",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add("-e");
+            startInfo.ArgumentList.Add(BuildMacOsNotificationScript(title, message));
+            return startInfo;
+        }
+
+        return null;
+    }
+
     public void Dispose()
     {
-        _pending.Writer.TryComplete();
-        _stop.Cancel();
+        _pending?.Writer.TryComplete();
+        _stop?.Cancel();
         try
         {
-            _worker.Wait(TimeSpan.FromSeconds(1));
+            _worker?.Wait(TimeSpan.FromSeconds(1));
         }
         catch (AggregateException)
         {
         }
-        _stop.Dispose();
+        _stop?.Dispose();
     }
+
+    private readonly record struct NotificationMessage(string Title, RingMode Mode);
 }

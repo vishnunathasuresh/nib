@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 24" fill="none">
+  <!--
+    Tablet Controls geometric mark:
+    28u x 20u body, r = 4u corners, 45° bottom-right pen-nib chamfer (12u),
+    two 4u signal-red (#D83B38) express-key squares at 4u inset.
+  -->
+  <path
+    d="M 16.2 22 L 6 22 A 4 4 0 0 1 2 18 L 2 6 A 4 4 0 0 1 6 2 L 26 2 A 4 4 0 0 1 30 6 L 30 12.2 L 19.6 22"
+    stroke="#131313"
+    stroke-width="2.3"
+    stroke-linecap="butt"
+    stroke-linejoin="miter"
+  />
+  <polygon points="18.2,23.1 20.6,23.1 31.1,12.8 31.1,11.2 18.2,22.2" fill="#131313" />
+  <rect x="6.2" y="6.0" width="3.8" height="3.8" rx="0.3" fill="#D83B38" />
+  <rect x="6.2" y="14.2" width="3.8" height="3.8" rx="0.3" fill="#D83B38" />
+</svg>

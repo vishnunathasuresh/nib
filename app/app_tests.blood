@@ -1,0 +1,134 @@
+namespace tablet_controls
+
+test "huion hs610 manifest parses and validates" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("devices/huion-hs610/device.json")?
+        let spec = parse_device_manifest(text, "devices/huion-hs610")?
+        assert spec.id == "huion-hs610"
+        assert spec.name == "Huion HS610"
+        assert spec.express.len() == 12u64
+        assert spec.pen.len() == 2u64
+        assert spec.soft.len() == 16u64
+        assert spec.ring.modes.len() == 3u64
+        assert validate_device_manifest(spec) is .None
+    }
+}
+
+test "settings JSON round-trips and enforces per-app inheritance" {
+    let dev = huion_hs610_default()
+    let raw = """
+    {
+      "enabled": true,
+      "global": {
+        "pressKeys": true,
+        "touchRing": false,
+        "pressureGamma": 1.25,
+        "bindings": { "express.1": "Control+Z", "ring.cw": "LegacyUp" }
+      },
+      "apps": {
+        "org.kde.krita": {
+          "touchRing": true,
+          "bindings": { "express.1": "", "ring.zoom.cw": "AppZoom" }
+        }
+      }
+    }
+    """
+    let bytes = std.bytes.of_str(raw)
+    let parsed = parse_settings_json(bytes.view_of())?
+    assert parsed.enabled
+    assert effective_group(parsed, .Some("ORG.KDE.KRITA"), .PressKeys)
+    assert effective_group(parsed, .Some("org.kde.krita"), .TouchRing)
+    assert !effective_group(parsed, .None, .TouchRing)
+    assert effective_binding(parsed, dev, .Some("krita"), "express.1") == "Control+Z"
+    assert effective_binding(parsed, dev, .Some("org.kde.krita"), "express.1") == ""
+    assert effective_binding(parsed, dev, .Some("org.kde.krita"), "ring.zoom.cw") == "AppZoom"
+    assert effective_binding(parsed, dev, .Some("org.kde.krita"), "ring.zoom.ccw") == "Minus"
+    assert effective_binding(parsed, dev, .Some("org.kde.krita"), "ring.scroll.cw") == "LegacyUp"
+    assert effective_binding(parsed, dev, .Some("org.kde.krita"), "ring.scroll.ccw") == "ScrollDown"
+
+    let encoded = serialize_settings_json(parsed)
+    let re_bytes = std.bytes.of_str(encoded)
+    let reparsed = parse_settings_json(re_bytes.view_of())?
+    assert reparsed == parsed
+}
+
+test "action validation accepts OTD chords and pointer actions and rejects shell text" {
+    assert validate_action("Control+Shift+Z") is .None
+    assert validate_action("MouseRight") is .None
+    assert validate_action("ScrollDown") is .None
+    assert validate_action("") is .None
+    assert validate_action("Control||rm") is .Some(_)
+    assert validate_action("Control+") is .Some(_)
+}
+
+test "usb sysfs probe matches exact product name only" {
+    provide { std.sys.MemFs } {
+        let dev = huion_hs610_default()
+        std.sys.Fs.make_dir_all("/sys/bus/usb/devices/7-1")?
+        std.sys.write_text("/sys/bus/usb/devices/7-1/idVendor", "256c\n")?
+        std.sys.write_text("/sys/bus/usb/devices/7-1/idProduct", "0064\n")?
+        std.sys.write_text("/sys/bus/usb/devices/7-1/product", "Huion Tablet_1060\n")?
+        assert !probe_usb_connected("/sys/bus/usb/devices", dev.usb)
+
+        std.sys.write_text("/sys/bus/usb/devices/7-1/product", "Huion Tablet_HS610\n")?
+        assert probe_usb_connected("/sys/bus/usb/devices", dev.usb)
+    }
+}
+
+test "hyprland and OTD parsers handle normal output" {
+    let clients = "[{\"class\":\"Krita\",\"initialClass\":\"krita\"},{\"class\":\"blender\",\"initialClass\":\"\"}]"
+    let apps = parse_hyprland_clients(clients)
+    assert apps.len() == 2u64
+    assert apps[0] == "Krita"
+    assert apps[1] == "blender"
+
+    let flt = parse_otd_type_list("Hs610Controls.Hs610ControlsFilter [HS610 Controls]\n")
+    assert flt.len() == 1u64
+    let (id, name) = flt[0]
+    assert id == "Hs610Controls.Hs610ControlsFilter"
+    assert name == "HS610 Controls"
+}
+
+test "headless UI renders all tabs without panicking" {
+    let state = AppState {
+        devices: [huion_hs610_default()],
+        active_device_ix: 0u64,
+        saved: demo_settings(),
+        draft: demo_settings(),
+        status: DeviceStatus { connected: true, filter_loaded: true, running_apps: ["org.kde.krita"] },
+        tab: .Tablet,
+        plugins: .Some(demo_plugin_snapshot(huion_hs610_default())),
+        demo_mode: true,
+    }
+    let w = ui.Scene.open<Msg>(512, 1240.0, 820.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText { advance: 8.0 }
+
+    let _ = w.step_with(state, mut sh, text, draw_app)
+    state.tab = .Pen
+    let _ = w.step_with(state, mut sh, text, draw_app)
+    state.tab = .Soft
+    let _ = w.step_with(state, mut sh, text, draw_app)
+    state.tab = .Plugins
+    let _ = w.step_with(state, mut sh, text, draw_app)
+    state.binding_editor = BindingEditorState {
+        open: true,
+        control_id: "express.1",
+        control_label: "Press key 1",
+        control_mark: "01",
+        group: .PressKeys,
+        listening: true,
+    }
+    let _ = w.step_with(state, mut sh, text, draw_app)
+    assert state.binding_editor.open
+}
+
+test "device manifest rejects path traversal" {
+    let bad = huion_hs610_default()
+    bad.config_dir_name = "../escape"
+    assert validate_device_manifest(bad) is .Some(_)
+
+    let bad_asset = huion_hs610_default()
+    bad_asset.assets.tablet_image = "../../etc/passwd"
+    assert validate_device_manifest(bad_asset) is .Some(_)
+}

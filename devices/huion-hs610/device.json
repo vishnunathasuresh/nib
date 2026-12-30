@@ -1,0 +1,119 @@
+{
+  "$schema": "../device.schema.json",
+  "schemaVersion": 1,
+  "id": "huion-hs610",
+  "name": "Huion HS610",
+  "brand": "Huion",
+  "model": "HS610",
+  "penModel": "PW100",
+  "configDirName": "hs610-controls",
+  "otd": {
+    "tabletName": "Huion HS610",
+    "filterId": "Hs610Controls.Hs610ControlsFilter",
+    "filterName": "HS610 Controls",
+    "pluginPackage": "Hs610Controls"
+  },
+  "usb": {
+    "vendorId": "256c",
+    "productIds": ["0064", "006d"],
+    "productNames": ["Huion Tablet_HS610"]
+  },
+  "capabilities": {
+    "pressKeys": true,
+    "touchRing": true,
+    "softKeys": true,
+    "pressureCurve": true,
+    "penButtons": true
+  },
+  "assets": {
+    "tabletImage": "assets/tablet.png",
+    "tabletWidth": 800,
+    "tabletHeight": 480,
+    "tabletOffsetX": 153,
+    "tabletOffsetY": 43,
+    "tabletSceneWidth": 986,
+    "tabletSceneHeight": 566,
+    "penImage": "assets/pen.png",
+    "penWidth": 108,
+    "penHeight": 405,
+    "penOffsetX": 20,
+    "penOffsetY": 13,
+    "penSceneWidth": 355,
+    "penSceneHeight": 445
+  },
+  "softZoneBounds": {
+    "x": 159,
+    "y": 56,
+    "width": 581,
+    "height": 363
+  },
+  "ring": {
+    "centerX": 74,
+    "centerY": 242,
+    "centerHint": "Press the tablet's center button to switch modes.",
+    "modes": [
+      {
+        "id": "zoom",
+        "label": "Canvas Zoom",
+        "normalValue": "Plus",
+        "normalLabel": "Zoom in",
+        "reverseValue": "Minus",
+        "reverseLabel": "Zoom out"
+      },
+      {
+        "id": "brush",
+        "label": "Brush Size",
+        "normalValue": "RightBracket",
+        "normalLabel": "Increase size",
+        "reverseValue": "LeftBracket",
+        "reverseLabel": "Decrease size"
+      },
+      {
+        "id": "scroll",
+        "label": "Page Scroll",
+        "normalValue": "ScrollUp",
+        "normalLabel": "Scroll up",
+        "reverseValue": "ScrollDown",
+        "reverseLabel": "Scroll down"
+      }
+    ]
+  },
+  "controls": {
+    "express": [
+      { "id": "express.1", "label": "Press key 1", "mark": "01", "x": 55, "y": 83 },
+      { "id": "express.2", "label": "Press key 2", "mark": "02", "x": 91, "y": 83 },
+      { "id": "express.3", "label": "Press key 3", "mark": "03", "x": 55, "y": 118 },
+      { "id": "express.4", "label": "Press key 4", "mark": "04", "x": 91, "y": 118 },
+      { "id": "express.5", "label": "Press key 5", "mark": "05", "x": 55, "y": 153 },
+      { "id": "express.6", "label": "Press key 6", "mark": "06", "x": 91, "y": 153 },
+      { "id": "express.7", "label": "Press key 7", "mark": "07", "x": 55, "y": 330 },
+      { "id": "express.8", "label": "Press key 8", "mark": "08", "x": 91, "y": 330 },
+      { "id": "express.9", "label": "Press key 9", "mark": "09", "x": 55, "y": 365 },
+      { "id": "express.10", "label": "Press key 10", "mark": "10", "x": 91, "y": 365 },
+      { "id": "express.11", "label": "Press key 11", "mark": "11", "x": 55, "y": 400 },
+      { "id": "express.12", "label": "Press key 12", "mark": "12", "x": 91, "y": 400 }
+    ],
+    "pen": [
+      { "id": "pen.1", "label": "Pen button 1", "mark": "01", "x": 56, "y": 286 },
+      { "id": "pen.2", "label": "Pen button 2", "mark": "02", "x": 56, "y": 253 }
+    ],
+    "soft": [
+      { "id": "soft.1", "label": "Soft key 1", "mark": "1", "x": 177, "y": 62 },
+      { "id": "soft.2", "label": "Soft key 2", "mark": "2", "x": 213, "y": 62 },
+      { "id": "soft.3", "label": "Soft key 3", "mark": "3", "x": 250, "y": 62 },
+      { "id": "soft.4", "label": "Soft key 4", "mark": "4", "x": 286, "y": 62 },
+      { "id": "soft.5", "label": "Soft key 5", "mark": "5", "x": 322, "y": 62 },
+      { "id": "soft.6", "label": "Soft key 6", "mark": "6", "x": 359, "y": 62 },
+      { "id": "soft.7", "label": "Soft key 7", "mark": "7", "x": 395, "y": 62 },
+      { "id": "soft.8", "label": "Soft key 8", "mark": "8", "x": 431, "y": 62 },
+      { "id": "soft.9", "label": "Soft key 9", "mark": "9", "x": 468, "y": 62 },
+      { "id": "soft.10", "label": "Soft key 10", "mark": "10", "x": 504, "y": 62 },
+      { "id": "soft.11", "label": "Soft key 11", "mark": "11", "x": 540, "y": 62 },
+      { "id": "soft.12", "label": "Soft key 12", "mark": "12", "x": 577, "y": 62 },
+      { "id": "soft.13", "label": "Soft key 13", "mark": "13", "x": 613, "y": 62 },
+      { "id": "soft.14", "label": "Soft key 14", "mark": "14", "x": 649, "y": 62 },
+      { "id": "soft.15", "label": "Soft key 15", "mark": "15", "x": 686, "y": 62 },
+      { "id": "soft.16", "label": "Soft key 16", "mark": "16", "x": 722, "y": 62 }
+    ]
+  }
+}

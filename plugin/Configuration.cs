@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using OpenTabletDriver.Plugin;
+using OpenTabletDriver.Plugin.Tablet;
 
 namespace Hs610Controls;
 
@@ -9,6 +11,8 @@ internal static class BindingKeys
     public const int ExpressCount = 12;
     public const int PenCount = 2;
     public const int SoftCount = 16;
+    public const int MaxExpressCount = 64;
+    public const int MaxPenCount = 16;
 
     public static string Express(int index) => $"express.{index + 1}";
     public static string Pen(int index) => $"pen.{index + 1}";
@@ -67,7 +71,7 @@ internal sealed class SoftZoneSettings
     {
         Enabled = enabled;
         HeightPercent = Math.Clamp(heightPercent, 1, 20);
-        ArmPenButton = Math.Clamp(armPenButton, 1, BindingKeys.PenCount);
+        ArmPenButton = Math.Clamp(armPenButton, 1, BindingKeys.MaxPenCount);
     }
 
     public bool Enabled { get; }
@@ -245,8 +249,8 @@ internal sealed class ConfigSnapshot
         var armPen = ReadOptionalInt(softZonesElement, "armPenButton") ?? 1;
         if (!double.IsFinite(height) || height <= 0)
             throw new FormatException("global.softZones.heightPercent must be a positive number.");
-        if (armPen is < 1 or > BindingKeys.PenCount)
-            throw new FormatException($"global.softZones.armPenButton must be between 1 and {BindingKeys.PenCount}.");
+        if (armPen is < 1 or > BindingKeys.MaxPenCount)
+            throw new FormatException($"global.softZones.armPenButton must be between 1 and {BindingKeys.MaxPenCount}.");
 
         return new SoftZoneSettings(enabled, height, armPen);
     }
@@ -278,9 +282,9 @@ internal sealed class ConfigSnapshot
     private static bool IsKnownBinding(string key)
     {
         if (key.StartsWith("express.", StringComparison.Ordinal))
-            return TryIndex(key, "express.", BindingKeys.ExpressCount);
+            return TryIndex(key, "express.", BindingKeys.MaxExpressCount);
         if (key.StartsWith("pen.", StringComparison.Ordinal))
-            return TryIndex(key, "pen.", BindingKeys.PenCount);
+            return TryIndex(key, "pen.", BindingKeys.MaxPenCount);
         if (key.StartsWith("soft.", StringComparison.Ordinal))
             return TryIndex(key, "soft.", BindingKeys.SoftCount);
         return key is "ring.cw"
@@ -316,7 +320,7 @@ internal sealed class ConfigSnapshot
     private static bool TryIndex(string key, string prefix, int count)
     {
         return int.TryParse(key[prefix.Length..], NumberStyles.None, CultureInfo.InvariantCulture, out var index)
-            && index is >= 1 and <= 16
+            && index >= 1
             && index <= count;
     }
 
@@ -354,18 +358,32 @@ internal sealed class ConfigSnapshot
     }
 }
 
+internal enum ConfigPlatform
+{
+    Linux,
+    Windows,
+    MacOS,
+}
+
 internal sealed class ConfigMonitor : IDisposable
 {
-    private readonly string _path;
+    public const string LegacyConfigDirectory = "hs610-controls";
+    public const string UniversalConfigDirectory = "tablet-controls";
+
+    private readonly string? _fixedPath;
     private readonly CancellationTokenSource _stop = new();
     private readonly object _sync = new();
+    private TabletReference? _tablet;
+    private string? _tabletName;
+    private string? _lastPath;
     private Task? _worker;
     private FileStamp? _lastAttempted;
     private ConfigSnapshot _current = ConfigSnapshot.Disabled;
 
-    public ConfigMonitor(string? path = null)
+    public ConfigMonitor(string? path = null, string? tabletName = null)
     {
-        _path = path ?? ResolveDefaultPath();
+        _fixedPath = path;
+        _tabletName = tabletName;
         TryLoad(force: true);
     }
 
@@ -379,6 +397,18 @@ internal sealed class ConfigMonitor : IDisposable
     }
 
     public event Action<ConfigSnapshot>? Changed;
+
+    public void SetTablet(TabletReference? tablet)
+    {
+        if (ReferenceEquals(_tablet, tablet))
+            return;
+
+        lock (_sync)
+        {
+            _tablet = tablet;
+            _tabletName = tablet?.Properties?.Name;
+        }
+    }
 
     public void Start()
     {
@@ -400,10 +430,16 @@ internal sealed class ConfigMonitor : IDisposable
 
     private void TryLoad(bool force)
     {
+        string path;
+        lock (_sync)
+        {
+            path = _fixedPath ?? ResolveDefaultPath(_tabletName);
+        }
+
         FileStamp stamp;
         try
         {
-            var info = new FileInfo(_path);
+            var info = new FileInfo(path);
             stamp = info.Exists
                 ? new FileStamp(info.LastWriteTimeUtc.Ticks, info.Length)
                 : new FileStamp(0, 0);
@@ -415,8 +451,10 @@ internal sealed class ConfigMonitor : IDisposable
 
         lock (_sync)
         {
-            if (!force && _lastAttempted == stamp)
+            var pathChanged = !string.Equals(_lastPath, path, StringComparison.Ordinal);
+            if (!force && !pathChanged && _lastAttempted == stamp)
                 return;
+            _lastPath = path;
             _lastAttempted = stamp;
         }
 
@@ -429,7 +467,7 @@ internal sealed class ConfigMonitor : IDisposable
         string json;
         try
         {
-            json = ReadWithRetries(_path);
+            json = ReadWithRetries(path);
         }
         catch
         {
@@ -442,7 +480,7 @@ internal sealed class ConfigMonitor : IDisposable
         }
         else
         {
-            Log.Write("HS610 Controls", $"Ignoring invalid config '{_path}': {error}", LogLevel.Warning);
+            Log.Write("HS610 Controls", $"Ignoring invalid config '{path}': {error}", LogLevel.Warning);
         }
     }
 
@@ -479,17 +517,167 @@ internal sealed class ConfigMonitor : IDisposable
         throw last ?? new IOException("Could not read configuration.");
     }
 
-    private static string ResolveDefaultPath()
+    internal static string SlugifyTabletName(string? name)
     {
-        var configHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-        if (string.IsNullOrWhiteSpace(configHome))
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+
+        var builder = new StringBuilder(name.Length);
+        var lastWasDash = true;
+        foreach (var ch in name.Trim().ToLowerInvariant())
         {
-            var home = Environment.GetEnvironmentVariable("HOME")
-                ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            configHome = Path.Combine(home, ".config");
+            if (ch is (>= 'a' and <= 'z') or (>= '0' and <= '9'))
+            {
+                builder.Append(ch);
+                lastWasDash = false;
+            }
+            else if (!lastWasDash)
+            {
+                builder.Append('-');
+                lastWasDash = true;
+            }
         }
-        return Path.Combine(configHome, "hs610-controls", "settings.json");
+
+        if (builder.Length > 0 && builder[^1] == '-')
+            builder.Length--;
+        return builder.ToString();
     }
+
+    internal static ConfigPlatform DetectPlatform()
+    {
+        if (OperatingSystem.IsWindows())
+            return ConfigPlatform.Windows;
+        if (OperatingSystem.IsMacOS())
+            return ConfigPlatform.MacOS;
+        return ConfigPlatform.Linux;
+    }
+
+    internal static IReadOnlyList<string> GetConfigBaseDirectories(
+        ConfigPlatform platform,
+        Func<string, string?> getEnv,
+        string userProfile)
+    {
+        var dirs = new List<string>(2);
+        var comparison = platform == ConfigPlatform.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        void AddUnique(string candidate)
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+                return;
+            if (!dirs.Any(existing => existing.Equals(candidate, comparison)))
+                dirs.Add(candidate);
+        }
+
+        switch (platform)
+        {
+            case ConfigPlatform.Windows:
+            {
+                var appData = getEnv("APPDATA");
+                if (!string.IsNullOrWhiteSpace(appData))
+                    AddUnique(appData);
+                else if (!string.IsNullOrWhiteSpace(userProfile))
+                    AddUnique(JoinPath(platform, userProfile, "AppData", "Roaming"));
+                break;
+            }
+            case ConfigPlatform.MacOS:
+            {
+                var home = FirstNonEmpty(getEnv("HOME"), userProfile);
+                if (!string.IsNullOrWhiteSpace(home))
+                {
+                    AddUnique(JoinPath(platform, home, "Library", "Application Support"));
+                    AddUnique(JoinPath(platform, home, ".config"));
+                }
+                break;
+            }
+            default:
+            {
+                var configHome = getEnv("XDG_CONFIG_HOME");
+                if (!string.IsNullOrWhiteSpace(configHome))
+                {
+                    AddUnique(configHome);
+                }
+                else
+                {
+                    var home = FirstNonEmpty(getEnv("HOME"), userProfile);
+                    if (!string.IsNullOrWhiteSpace(home))
+                        AddUnique(JoinPath(platform, home, ".config"));
+                }
+                break;
+            }
+        }
+
+        return dirs;
+    }
+
+    internal static IReadOnlyList<string> GetCandidatePaths(
+        string? tabletName,
+        ConfigPlatform platform,
+        Func<string, string?> getEnv,
+        string userProfile)
+    {
+        var baseDirs = GetConfigBaseDirectories(platform, getEnv, userProfile);
+        var slug = SlugifyTabletName(tabletName);
+        var comparison = platform == ConfigPlatform.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var candidates = new List<string>(baseDirs.Count * 2);
+
+        void AddUnique(string candidate)
+        {
+            if (!candidates.Any(existing => existing.Equals(candidate, comparison)))
+                candidates.Add(candidate);
+        }
+
+        if (!string.IsNullOrEmpty(slug))
+        {
+            foreach (var baseDir in baseDirs)
+                AddUnique(JoinPath(platform, baseDir, UniversalConfigDirectory, slug, "settings.json"));
+        }
+
+        foreach (var baseDir in baseDirs)
+            AddUnique(JoinPath(platform, baseDir, LegacyConfigDirectory, "settings.json"));
+
+        return candidates;
+    }
+
+    internal static string ResolvePath(
+        string? tabletName,
+        ConfigPlatform platform,
+        Func<string, string?> getEnv,
+        string userProfile,
+        Func<string, bool> fileExists)
+    {
+        var candidates = GetCandidatePaths(tabletName, platform, getEnv, userProfile);
+        foreach (var candidate in candidates)
+        {
+            if (fileExists(candidate))
+                return candidate;
+        }
+        return candidates.Count > 0
+            ? candidates[0]
+            : JoinPath(platform, ".", LegacyConfigDirectory, "settings.json");
+    }
+
+    internal static string ResolveDefaultPath(string? tabletName = null)
+    {
+        return ResolvePath(
+            tabletName,
+            DetectPlatform(),
+            Environment.GetEnvironmentVariable,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            File.Exists);
+    }
+
+    private static string JoinPath(ConfigPlatform platform, params string[] parts)
+    {
+        var separator = platform == ConfigPlatform.Windows ? '\\' : '/';
+        var trimmed = parts
+            .Where(part => !string.IsNullOrEmpty(part))
+            .Select((part, index) => index == 0 ? part.TrimEnd('/', '\\') : part.Trim('/', '\\'))
+            .Where(part => part.Length > 0);
+        return string.Join(separator, trimmed);
+    }
+
+    private static string? FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
     public void Dispose()
     {

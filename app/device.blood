@@ -1,0 +1,532 @@
+namespace tablet_controls
+
+@derive(Eq, Show)
+pub struct ControlSpec {
+    pub id: str
+    pub label: str
+    pub mark: str
+    pub x: f32
+    pub y: f32
+}
+
+@derive(Eq, Show)
+pub struct RingModeSpec {
+    pub id: str
+    pub label: str
+    pub normal_value: str
+    pub normal_label: str
+    pub reverse_value: str
+    pub reverse_label: str
+}
+
+@derive(Eq, Show)
+pub struct RingSpec {
+    pub center_x: f32
+    pub center_y: f32
+    pub center_hint: str
+    pub modes: Vec<RingModeSpec>
+}
+
+@derive(Eq, Show, Copy)
+pub struct SoftZoneBounds {
+    pub x: f32
+    pub y: f32
+    pub width: f32
+    pub height: f32
+}
+
+@derive(Eq, Show)
+pub struct OtdSpec {
+    pub tablet_name: str
+    pub filter_id: str
+    pub filter_name: str
+    pub plugin_package: str
+}
+
+@derive(Eq, Show)
+pub struct UsbSpec {
+    pub vendor_id: str
+    pub product_ids: Vec<str>
+    pub product_names: Vec<str>
+}
+
+@derive(Eq, Show, Copy)
+pub struct DeviceCapabilities {
+    pub press_keys: bool
+    pub touch_ring: bool
+    pub soft_keys: bool
+    pub pressure_curve: bool
+    pub pen_buttons: bool
+}
+
+@derive(Eq, Show)
+pub struct AssetSpec {
+    pub tablet_image: str
+    pub tablet_width: f32
+    pub tablet_height: f32
+    pub tablet_offset_x: f32
+    pub tablet_offset_y: f32
+    pub tablet_scene_width: f32
+    pub tablet_scene_height: f32
+    pub pen_image: str
+    pub pen_width: f32
+    pub pen_height: f32
+    pub pen_offset_x: f32
+    pub pen_offset_y: f32
+    pub pen_scene_width: f32
+    pub pen_scene_height: f32
+}
+
+@derive(Eq, Show)
+pub struct DeviceSpec {
+    pub id: str
+    pub name: str
+    pub brand: str
+    pub model: str
+    pub pen_model: str
+    pub config_dir_name: str
+    pub base_dir: str
+    pub otd: OtdSpec
+    pub usb: UsbSpec
+    pub caps: DeviceCapabilities
+    pub assets: AssetSpec
+    pub soft_bounds: SoftZoneBounds
+    pub ring: RingSpec
+    pub express: Vec<ControlSpec>
+    pub pen: Vec<ControlSpec>
+    pub soft: Vec<ControlSpec>
+}
+
+pub fn huion_hs610_default() -> DeviceSpec {
+    let express: Vec<ControlSpec> = [
+        ControlSpec { id: "express.1", label: "Press key 1", mark: "01", x: 55.0, y: 83.0 },
+        ControlSpec { id: "express.2", label: "Press key 2", mark: "02", x: 91.0, y: 83.0 },
+        ControlSpec { id: "express.3", label: "Press key 3", mark: "03", x: 55.0, y: 118.0 },
+        ControlSpec { id: "express.4", label: "Press key 4", mark: "04", x: 91.0, y: 118.0 },
+        ControlSpec { id: "express.5", label: "Press key 5", mark: "05", x: 55.0, y: 153.0 },
+        ControlSpec { id: "express.6", label: "Press key 6", mark: "06", x: 91.0, y: 153.0 },
+        ControlSpec { id: "express.7", label: "Press key 7", mark: "07", x: 55.0, y: 330.0 },
+        ControlSpec { id: "express.8", label: "Press key 8", mark: "08", x: 91.0, y: 330.0 },
+        ControlSpec { id: "express.9", label: "Press key 9", mark: "09", x: 55.0, y: 365.0 },
+        ControlSpec { id: "express.10", label: "Press key 10", mark: "10", x: 91.0, y: 365.0 },
+        ControlSpec { id: "express.11", label: "Press key 11", mark: "11", x: 55.0, y: 400.0 },
+        ControlSpec { id: "express.12", label: "Press key 12", mark: "12", x: 91.0, y: 400.0 },
+    ]
+    let pen: Vec<ControlSpec> = [
+        ControlSpec { id: "pen.1", label: "Pen button 1", mark: "01", x: 56.0, y: 286.0 },
+        ControlSpec { id: "pen.2", label: "Pen button 2", mark: "02", x: 56.0, y: 253.0 },
+    ]
+    let soft: Vec<ControlSpec> = []
+    for i in 0..16u64 {
+        let num = i + 1u64
+        let x = 177.0 + i.to_f32() * (545.0 / 15.0)
+        soft.push(ControlSpec {
+            id: "soft.$num",
+            label: "Soft key $num",
+            mark: "$num",
+            x,
+            y: 62.0,
+        })
+    }
+    DeviceSpec {
+        id: "huion-hs610",
+        name: "Huion HS610",
+        brand: "Huion",
+        model: "HS610",
+        pen_model: "PW100",
+        config_dir_name: "hs610-controls",
+        base_dir: "devices/huion-hs610",
+        otd: OtdSpec {
+            tablet_name: "Huion HS610",
+            filter_id: "Hs610Controls.Hs610ControlsFilter",
+            filter_name: "HS610 Controls",
+            plugin_package: "Hs610Controls",
+        },
+        usb: UsbSpec {
+            vendor_id: "256c",
+            product_ids: ["0064", "006d"],
+            product_names: ["Huion Tablet_HS610"],
+        },
+        caps: DeviceCapabilities {
+            press_keys: true,
+            touch_ring: true,
+            soft_keys: true,
+            pressure_curve: true,
+            pen_buttons: true,
+        },
+        assets: AssetSpec {
+            tablet_image: "assets/tablet.png",
+            tablet_width: 800.0,
+            tablet_height: 480.0,
+            tablet_offset_x: 153.0,
+            tablet_offset_y: 43.0,
+            tablet_scene_width: 986.0,
+            tablet_scene_height: 566.0,
+            pen_image: "assets/pen.png",
+            pen_width: 108.0,
+            pen_height: 405.0,
+            pen_offset_x: 20.0,
+            pen_offset_y: 13.0,
+            pen_scene_width: 355.0,
+            pen_scene_height: 445.0,
+        },
+        soft_bounds: SoftZoneBounds { x: 159.0, y: 56.0, width: 581.0, height: 363.0 },
+        ring: RingSpec {
+            center_x: 74.0,
+            center_y: 242.0,
+            center_hint: "Press the tablet's center button to switch modes.",
+            modes: [
+                RingModeSpec {
+                    id: "zoom",
+                    label: "Canvas Zoom",
+                    normal_value: "Plus",
+                    normal_label: "Zoom in",
+                    reverse_value: "Minus",
+                    reverse_label: "Zoom out",
+                },
+                RingModeSpec {
+                    id: "brush",
+                    label: "Brush Size",
+                    normal_value: "RightBracket",
+                    normal_label: "Increase size",
+                    reverse_value: "LeftBracket",
+                    reverse_label: "Decrease size",
+                },
+                RingModeSpec {
+                    id: "scroll",
+                    label: "Page Scroll",
+                    normal_value: "ScrollUp",
+                    normal_label: "Scroll up",
+                    reverse_value: "ScrollDown",
+                    reverse_label: "Scroll down",
+                },
+            ],
+        },
+        express,
+        pen,
+        soft,
+    }
+}
+
+priv fn parse_str_array(c: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let it = c
+    while it.next_elem()? is .Some(el) {
+        out.push(el.as_str()?)
+    }
+    out
+}
+
+priv fn parse_controls(c: std.json.Cursor) -> Vec<ControlSpec> fails { std.json.Bad } {
+    let out: Vec<ControlSpec> = []
+    let it = c
+    while it.next_elem()? is .Some(el) {
+        out.push(ControlSpec {
+            id: el.field("id")?.as_str()?,
+            label: el.field("label")?.as_str()?,
+            mark: el.field("mark")?.as_str()?,
+            x: el.field("x")?.as_f64()?.to_f32(),
+            y: el.field("y")?.as_f64()?.to_f32(),
+        })
+    }
+    out
+}
+
+priv fn parse_ring_modes(c: std.json.Cursor) -> Vec<RingModeSpec> fails { std.json.Bad } {
+    let out: Vec<RingModeSpec> = []
+    let it = c
+    while it.next_elem()? is .Some(el) {
+        out.push(RingModeSpec {
+            id: el.field("id")?.as_str()?,
+            label: el.field("label")?.as_str()?,
+            normal_value: el.field("normalValue")?.as_str()?,
+            normal_label: el.field("normalLabel")?.as_str()?,
+            reverse_value: el.field("reverseValue")?.as_str()?,
+            reverse_label: el.field("reverseLabel")?.as_str()?,
+        })
+    }
+    out
+}
+
+pub fn parse_device_manifest(json_text: str, base_dir: str) -> DeviceSpec fails { std.json.Bad } {
+    let raw = std.bytes.of_str(json_text)
+    let c = std.json.Cursor.new(raw.view_of())
+    let id = c.field("id")?.as_str()?
+    let name = c.field("name")?.as_str()?
+    let brand = c.field("brand")?.as_str()?
+    let model = c.field("model")?.as_str()?
+    let pen_model = c.str_or("penModel", "")?
+    let config_dir_name = c.field("configDirName")?.as_str()?
+
+    let otd_c = c.field("otd")?
+    let otd = OtdSpec {
+        tablet_name: otd_c.field("tabletName")?.as_str()?,
+        filter_id: otd_c.field("filterId")?.as_str()?,
+        filter_name: otd_c.field("filterName")?.as_str()?,
+        plugin_package: otd_c.field("pluginPackage")?.as_str()?,
+    }
+
+    let usb_c = c.field("usb")?
+    let usb = UsbSpec {
+        vendor_id: usb_c.field("vendorId")?.as_str()?,
+        product_ids: parse_str_array(usb_c.field("productIds")?)?,
+        product_names: parse_str_array(usb_c.field("productNames")?)?,
+    }
+
+    let caps_c = c.field("capabilities")?
+    let caps = DeviceCapabilities {
+        press_keys: caps_c.bool_or("pressKeys", false)?,
+        touch_ring: caps_c.bool_or("touchRing", false)?,
+        soft_keys: caps_c.bool_or("softKeys", false)?,
+        pressure_curve: caps_c.bool_or("pressureCurve", true)?,
+        pen_buttons: caps_c.bool_or("penButtons", true)?,
+    }
+
+    let a_c = c.field("assets")?
+    let assets = AssetSpec {
+        tablet_image: a_c.str_or("tabletImage", "assets/tablet.png")?,
+        tablet_width: a_c.f64_or("tabletWidth", 800.0)?.to_f32(),
+        tablet_height: a_c.f64_or("tabletHeight", 480.0)?.to_f32(),
+        tablet_offset_x: a_c.f64_or("tabletOffsetX", 153.0)?.to_f32(),
+        tablet_offset_y: a_c.f64_or("tabletOffsetY", 43.0)?.to_f32(),
+        tablet_scene_width: a_c.f64_or("tabletSceneWidth", 986.0)?.to_f32(),
+        tablet_scene_height: a_c.f64_or("tabletSceneHeight", 566.0)?.to_f32(),
+        pen_image: a_c.str_or("penImage", "assets/pen.png")?,
+        pen_width: a_c.f64_or("penWidth", 108.0)?.to_f32(),
+        pen_height: a_c.f64_or("penHeight", 405.0)?.to_f32(),
+        pen_offset_x: a_c.f64_or("penOffsetX", 20.0)?.to_f32(),
+        pen_offset_y: a_c.f64_or("penOffsetY", 13.0)?.to_f32(),
+        pen_scene_width: a_c.f64_or("penSceneWidth", 355.0)?.to_f32(),
+        pen_scene_height: a_c.f64_or("penSceneHeight", 445.0)?.to_f32(),
+    }
+
+    let soft_bounds = if c.opt_field("softZoneBounds")? is .Some(sb_c) {
+        SoftZoneBounds {
+            x: sb_c.f64_or("x", 0.0)?.to_f32(),
+            y: sb_c.f64_or("y", 0.0)?.to_f32(),
+            width: sb_c.f64_or("width", 0.0)?.to_f32(),
+            height: sb_c.f64_or("height", 0.0)?.to_f32(),
+        }
+    } else {
+        SoftZoneBounds { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    }
+
+    let ring = if c.opt_field("ring")? is .Some(r_c) {
+        RingSpec {
+            center_x: r_c.f64_or("centerX", 0.0)?.to_f32(),
+            center_y: r_c.f64_or("centerY", 0.0)?.to_f32(),
+            center_hint: r_c.str_or("centerHint", "Press the tablet's center button to switch modes.")?,
+            modes: parse_ring_modes(r_c.field("modes")?)?,
+        }
+    } else {
+        RingSpec { center_x: 0.0, center_y: 0.0, center_hint: "", modes: [] }
+    }
+
+    let ctrls_c = c.field("controls")?
+    let express = if ctrls_c.opt_field("express")? is .Some(ec) { parse_controls(ec)? } else { [] }
+    let pen = if ctrls_c.opt_field("pen")? is .Some(pc) { parse_controls(pc)? } else { [] }
+    let soft = if ctrls_c.opt_field("soft")? is .Some(sc) { parse_controls(sc)? } else { [] }
+
+    DeviceSpec {
+        id,
+        name,
+        brand,
+        model,
+        pen_model,
+        config_dir_name,
+        base_dir: base_dir.clone(),
+        otd,
+        usb,
+        caps,
+        assets,
+        soft_bounds,
+        ring,
+        express,
+        pen,
+        soft,
+    }
+}
+
+priv fn is_hex4(s: str) -> bool {
+    if s.len() != 4u64 { return false }
+    for i in 0..4u64 {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn is_safe_slug(s: str) -> bool {
+    if s.is_empty() || s.len() > 80u64 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 122u8) || b == 45u8
+        if !ok { return false }
+    }
+    !s.starts_with("-") && !s.ends_with("-")
+}
+
+priv fn is_safe_rel_asset(path: str) -> bool {
+    if path.is_empty() { return true }
+    if path.starts_with("/") || path.starts_with("\\") || path.contains("..") || path.contains("\\") {
+        return false
+    }
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b < 32u8 || b == 127u8 { return false }
+    }
+    true
+}
+
+pub fn validate_device_manifest(spec: DeviceSpec) -> Option<str> {
+    if !is_safe_slug(spec.id) { return .Some("device id must be lowercase kebab-case [a-z0-9-]+") }
+    if spec.name.is_empty() { return .Some("device name must not be empty") }
+    if !is_safe_slug(spec.config_dir_name) { return .Some("configDirName must be lowercase kebab-case [a-z0-9-]+") }
+    if !is_safe_rel_asset(spec.assets.tablet_image) || !is_safe_rel_asset(spec.assets.pen_image) {
+        return .Some("asset image paths must be relative paths inside the device directory")
+    }
+    if spec.otd.tablet_name.is_empty() { return .Some("otd.tabletName must not be empty") }
+    if !is_hex4(spec.usb.vendor_id) { return .Some("usb.vendorId must be 4 hex characters") }
+    if spec.usb.product_ids.is_empty() { return .Some("usb.productIds must have at least one entry") }
+    for i in 0..spec.usb.product_ids.len() {
+        if !is_hex4(spec.usb.product_ids[i]) {
+            return .Some("usb.productIds entry must be 4 hex characters")
+        }
+    }
+    if spec.assets.tablet_scene_width <= 0.0 || spec.assets.tablet_scene_height <= 0.0 {
+        return .Some("tablet scene dimensions must be positive")
+    }
+    .None
+}
+
+pub fn resolve_devices_root() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("TABLET_CONTROLS_DEVICES_DIR") is .Some(env_dir) {
+        let entries = std.sys.Fs.list(env_dir) catch { _ => [] }
+        if !entries.is_empty() { return env_dir }
+    }
+    let local = std.sys.Fs.list("devices") catch { _ => [] }
+    if !local.is_empty() { return "devices" }
+    let data_home = match std.sys.Env.var_non_empty("XDG_DATA_HOME") {
+        .Some(v) => v
+        .None => match std.sys.Env.var_non_empty("HOME") {
+            .Some(h) => "$h/.local/share"
+            .None => ""
+        }
+    }
+    if !data_home.is_empty() {
+        let installed = "$data_home/tablet-controls/devices"
+        let entries = std.sys.Fs.list(installed) catch { _ => [] }
+        if !entries.is_empty() { return installed }
+    }
+    "devices"
+}
+
+pub fn discover_devices(devices_root: str) -> Vec<DeviceSpec> needs { std.sys.Fs } {
+    let found: Vec<DeviceSpec> = []
+    let entries = std.sys.Fs.list(devices_root) catch { _ => [] }
+    for i in 0..entries.len() {
+        let slug = entries[i].name
+        if slug.starts_with(".") { continue }
+        let dir = "$devices_root/$slug"
+        let manifest_path = "$dir/device.json"
+        let text = std.sys.Fs.read_text(manifest_path) catch { _ => "" }
+        if text.is_empty() { continue }
+        let parsed = parse_device_manifest(text, dir) catch { _ => continue }
+        if validate_device_manifest(parsed) is .None {
+            found.push(parsed)
+        }
+    }
+    if found.is_empty() {
+        found.push(huion_hs610_default())
+    }
+    found
+}
+
+pub fn slugify_name(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len())
+    let prev_dash = true
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+            prev_dash = false
+        } else if (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) {
+            out.push_byte(b)
+            prev_dash = false
+        } else if !prev_dash {
+            out.push_byte(45u8)
+            prev_dash = true
+        }
+    }
+    let s = std.text.from_utf8_slice(out.view_of()) catch { _ => "tablet" }
+    if s.ends_with("-") && s.len() > 1u64 { s[0..(s.len() - 1u64)].clone() } else if s.is_empty() { "tablet" } else { s }
+}
+
+pub fn generic_otd_device(tablet_name: str) -> DeviceSpec {
+    let slug = slugify_name(tablet_name)
+    let express: Vec<ControlSpec> = []
+    for i in 0..8u64 {
+        let num = i + 1u64
+        let y = 70.0 + i.to_f32() * 48.0
+        express.push(ControlSpec {
+            id: "express.$num",
+            label: "Press key $num",
+            mark: "0$num",
+            x: 68.0,
+            y,
+        })
+    }
+    let pen: Vec<ControlSpec> = [
+        ControlSpec { id: "pen.1", label: "Pen button 1", mark: "01", x: 56.0, y: 286.0 },
+        ControlSpec { id: "pen.2", label: "Pen button 2", mark: "02", x: 56.0, y: 253.0 },
+    ]
+    DeviceSpec {
+        id: slug.clone(),
+        name: tablet_name.clone(),
+        brand: "OpenTabletDriver",
+        model: tablet_name.clone(),
+        pen_model: "Stylus",
+        config_dir_name: "tablet-controls/$slug",
+        base_dir: "",
+        otd: OtdSpec {
+            tablet_name: tablet_name.clone(),
+            filter_id: "Hs610Controls.Hs610ControlsFilter",
+            filter_name: "HS610 Controls",
+            plugin_package: "Hs610Controls",
+        },
+        usb: UsbSpec { vendor_id: "0000", product_ids: ["0000"], product_names: [] },
+        caps: DeviceCapabilities {
+            press_keys: true,
+            touch_ring: false,
+            soft_keys: false,
+            pressure_curve: true,
+            pen_buttons: true,
+        },
+        assets: AssetSpec {
+            tablet_image: "",
+            tablet_width: 800.0,
+            tablet_height: 480.0,
+            tablet_offset_x: 153.0,
+            tablet_offset_y: 43.0,
+            tablet_scene_width: 986.0,
+            tablet_scene_height: 566.0,
+            pen_image: "",
+            pen_width: 108.0,
+            pen_height: 405.0,
+            pen_offset_x: 20.0,
+            pen_offset_y: 13.0,
+            pen_scene_width: 355.0,
+            pen_scene_height: 445.0,
+        },
+        soft_bounds: SoftZoneBounds { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+        ring: RingSpec { center_x: 0.0, center_y: 0.0, center_hint: "", modes: [] },
+        express,
+        pen,
+        soft: [],
+    }
+}
+
+pub fn device_asset_path(spec: DeviceSpec, rel: str) -> str {
+    if spec.base_dir.is_empty() { rel } else { "${spec.base_dir}/$rel" }
+}

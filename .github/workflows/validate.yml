@@ -1,0 +1,222 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate-devices:
+    name: Validate device manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate devices/*/device.json manifests and PNG assets
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+
+          PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+          SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+          CFG_RE = re.compile(r"^[a-z0-9-]+$")
+          HEX4_RE = re.compile(r"^[0-9a-fA-F]{4}$")
+
+          devices_root = Path("devices").resolve()
+          if not devices_root.is_dir():
+              sys.exit("error: devices/ directory not found")
+
+          def is_num(v):
+              return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+          def check_asset(device_dir: Path, rel_path: str, field: str, errors: list[str]):
+              if not isinstance(rel_path, str) or not rel_path.strip():
+                  errors.append(f"{field}: must be a non-empty relative path string")
+                  return
+              if rel_path.startswith("/") or "\\" in rel_path:
+                  errors.append(f"{field}: absolute paths and backslashes are not allowed: {rel_path!r}")
+                  return
+              parts = Path(rel_path).parts
+              if ".." in parts:
+                  errors.append(f"{field}: path traversal ('..') is not allowed: {rel_path!r}")
+                  return
+              target = (device_dir / rel_path).resolve()
+              try:
+                  target.relative_to(device_dir.resolve())
+              except ValueError:
+                  errors.append(f"{field}: resolved path escapes device directory: {rel_path!r}")
+                  return
+              if not target.is_file():
+                  errors.append(f"{field}: referenced asset does not exist: {rel_path}")
+                  return
+              with target.open("rb") as f:
+                  header = f.read(8)
+              if header != PNG_MAGIC:
+                  errors.append(f"{field}: referenced asset is not a valid PNG file: {rel_path}")
+
+          def check_controls(ctrl_list, field: str, errors: list[str]):
+              if not isinstance(ctrl_list, list):
+                  errors.append(f"{field}: must be an array")
+                  return
+              seen_ids = set()
+              for idx, item in enumerate(ctrl_list):
+                  prefix = f"{field}[{idx}]"
+                  if not isinstance(item, dict):
+                      errors.append(f"{prefix}: must be an object")
+                      continue
+                  for req in ("id", "label", "mark"):
+                      val = item.get(req)
+                      if not isinstance(val, str) or not val.strip():
+                          errors.append(f"{prefix}.{req}: must be a non-empty string")
+                  cid = item.get("id")
+                  if isinstance(cid, str):
+                      if cid in seen_ids:
+                          errors.append(f"{prefix}.id: duplicate id {cid!r}")
+                      seen_ids.add(cid)
+                  for coord in ("x", "y"):
+                      if not is_num(item.get(coord)):
+                          errors.append(f"{prefix}.{coord}: must be a number")
+
+          count = 0
+          seen_device_ids = {}
+          all_errors = []
+
+          for entry in sorted(devices_root.iterdir()):
+              if not entry.is_dir() or entry.name.startswith("."):
+                  continue
+              manifest_path = entry / "device.json"
+              if not manifest_path.is_file():
+                  all_errors.append(f"{entry.name}: missing device.json")
+                  continue
+              count += 1
+              errors = []
+              try:
+                  data = json.loads(manifest_path.read_text(encoding="utf-8"))
+              except Exception as exc:
+                  all_errors.append(f"{manifest_path.relative_to(Path.cwd())}: invalid JSON: {exc}")
+                  continue
+
+              if not isinstance(data, dict):
+                  all_errors.append(f"{entry.name}/device.json: root must be a JSON object")
+                  continue
+
+              required = [
+                  "schemaVersion", "id", "name", "brand", "model",
+                  "configDirName", "otd", "usb", "capabilities", "assets", "controls",
+              ]
+              for key in required:
+                  if key not in data:
+                      errors.append(f"missing required field: {key}")
+
+              if data.get("schemaVersion") != 1:
+                  errors.append(f"schemaVersion: expected 1, got {data.get('schemaVersion')!r}")
+
+              dev_id = data.get("id")
+              if not isinstance(dev_id, str) or not SLUG_RE.match(dev_id):
+                  errors.append(f"id: must match {SLUG_RE.pattern}, got {dev_id!r}")
+              else:
+                  if dev_id != entry.name:
+                      errors.append(f"id ({dev_id!r}) must match directory name ({entry.name!r})")
+                  if dev_id in seen_device_ids:
+                      errors.append(f"id: duplicate device id {dev_id!r} (also in {seen_device_ids[dev_id]})")
+                  seen_device_ids[dev_id] = entry.name
+
+              for key in ("name", "brand", "model"):
+                  val = data.get(key)
+                  if not isinstance(val, str) or not val.strip():
+                      errors.append(f"{key}: must be a non-empty string")
+
+              cfg_dir = data.get("configDirName")
+              if not isinstance(cfg_dir, str) or not CFG_RE.match(cfg_dir):
+                  errors.append(f"configDirName: must match {CFG_RE.pattern}, got {cfg_dir!r}")
+
+              otd = data.get("otd")
+              if isinstance(otd, dict):
+                  for key in ("tabletName", "filterId", "filterName", "pluginPackage"):
+                      val = otd.get(key)
+                      if not isinstance(val, str) or not val.strip():
+                          errors.append(f"otd.{key}: must be a non-empty string")
+              elif "otd" in data:
+                  errors.append("otd: must be an object")
+
+              usb = data.get("usb")
+              if isinstance(usb, dict):
+                  vid = usb.get("vendorId")
+                  if not isinstance(vid, str) or not HEX4_RE.match(vid):
+                      errors.append(f"usb.vendorId: must be 4 hex digits, got {vid!r}")
+                  pids = usb.get("productIds")
+                  if not isinstance(pids, list) or len(pids) == 0:
+                      errors.append("usb.productIds: must be a non-empty array of 4-hex-digit strings")
+                  else:
+                      for p in pids:
+                          if not isinstance(p, str) or not HEX4_RE.match(p):
+                              errors.append(f"usb.productIds: invalid PID {p!r}")
+                  pnames = usb.get("productNames")
+                  if not isinstance(pnames, list) or not all(isinstance(n, str) for n in pnames):
+                      errors.append("usb.productNames: must be an array of strings")
+              elif "usb" in data:
+                  errors.append("usb: must be an object")
+
+              caps = data.get("capabilities")
+              if isinstance(caps, dict):
+                  for key in ("pressKeys", "touchRing", "softKeys", "pressureCurve", "penButtons"):
+                      if not isinstance(caps.get(key), bool):
+                          errors.append(f"capabilities.{key}: must be a boolean")
+              elif "capabilities" in data:
+                  errors.append("capabilities: must be an object")
+
+              assets = data.get("assets")
+              if isinstance(assets, dict):
+                  check_asset(entry, assets.get("tabletImage"), "assets.tabletImage", errors)
+                  for key in ("tabletWidth", "tabletHeight", "tabletSceneWidth", "tabletSceneHeight"):
+                      val = assets.get(key)
+                      if not is_num(val) or val <= 0:
+                          errors.append(f"assets.{key}: must be a positive number")
+                  for key in ("tabletOffsetX", "tabletOffsetY"):
+                      if not is_num(assets.get(key)):
+                          errors.append(f"assets.{key}: must be a number")
+                  if assets.get("penImage") is not None:
+                      check_asset(entry, assets.get("penImage"), "assets.penImage", errors)
+              elif "assets" in data:
+                  errors.append("assets: must be an object")
+
+              controls = data.get("controls")
+              if isinstance(controls, dict):
+                  for key in ("express", "pen", "soft"):
+                      check_controls(controls.get(key), f"controls.{key}", errors)
+              elif "controls" in data:
+                  errors.append("controls: must be an object")
+
+              if errors:
+                  for e in errors:
+                      all_errors.append(f"devices/{entry.name}/device.json: {e}")
+              else:
+                  print(f"OK   devices/{entry.name}/device.json ({data['name']})")
+
+          if count == 0:
+              all_errors.append("no device manifests found under devices/")
+
+          if all_errors:
+              for e in all_errors:
+                  print(f"FAIL {e}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"\nValidated {count} device manifest(s).")
+          PY
+
+  plugin-tests:
+    name: Build & test OpenTabletDriver plugin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build plugin (Release)
+        run: dotnet build plugin/Hs610Controls.csproj -c Release
+
+      - name: Run plugin regression tests
+        run: dotnet run --project plugin/tests/Hs610Controls.RegressionTests.csproj

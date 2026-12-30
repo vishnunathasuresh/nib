@@ -1,0 +1,157 @@
+namespace tablet_controls
+
+@derive(Copy)
+pub struct IconSet {
+    pub brand_mark: ui.ImageId = ui.ImageId.none()
+    pub tablet_primary: ui.ImageId = ui.ImageId.none()
+    pub tablet_muted: ui.ImageId = ui.ImageId.none()
+    pub monitor_primary: ui.ImageId = ui.ImageId.none()
+    pub monitor_muted: ui.ImageId = ui.ImageId.none()
+    pub pen_primary: ui.ImageId = ui.ImageId.none()
+    pub pen_muted: ui.ImageId = ui.ImageId.none()
+    pub grid_primary: ui.ImageId = ui.ImageId.none()
+    pub grid_muted: ui.ImageId = ui.ImageId.none()
+    pub puzzle_primary: ui.ImageId = ui.ImageId.none()
+    pub puzzle_muted: ui.ImageId = ui.ImageId.none()
+    pub usb_primary: ui.ImageId = ui.ImageId.none()
+    pub usb_muted: ui.ImageId = ui.ImageId.none()
+    pub cpu_primary: ui.ImageId = ui.ImageId.none()
+    pub cpu_muted: ui.ImageId = ui.ImageId.none()
+    pub layers_primary: ui.ImageId = ui.ImageId.none()
+    pub layers_muted: ui.ImageId = ui.ImageId.none()
+    pub window_primary: ui.ImageId = ui.ImageId.none()
+    pub window_muted: ui.ImageId = ui.ImageId.none()
+    pub plus_muted: ui.ImageId = ui.ImageId.none()
+    pub save_white: ui.ImageId = ui.ImageId.none()
+    pub save_muted: ui.ImageId = ui.ImageId.none()
+    pub undo_muted: ui.ImageId = ui.ImageId.none()
+    pub rotate_right_muted: ui.ImageId = ui.ImageId.none()
+    pub rotate_left_muted: ui.ImageId = ui.ImageId.none()
+    pub package_muted: ui.ImageId = ui.ImageId.none()
+    pub package_upload_muted: ui.ImageId = ui.ImageId.none()
+    pub trash_muted: ui.ImageId = ui.ImageId.none()
+    pub chevron_down: ui.ImageId = ui.ImageId.none()
+    pub app_krita: ui.ImageId = ui.ImageId.none()
+    pub app_blender: ui.ImageId = ui.ImageId.none()
+    pub app_inkscape: ui.ImageId = ui.ImageId.none()
+}
+
+pub fn resolve_apps_icons_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let local = std.sys.Fs.list("app/assets/apps") catch { _ => [] }
+    if !local.is_empty() { return "app/assets/apps" }
+    let data_home = match std.sys.Env.var_non_empty("XDG_DATA_HOME") {
+        .Some(v) => v
+        .None => match std.sys.Env.var_non_empty("HOME") {
+            .Some(h) => "$h/.local/share"
+            .None => ""
+        }
+    }
+    if !data_home.is_empty() {
+        let installed = "$data_home/tablet-controls/apps"
+        let entries = std.sys.Fs.list(installed) catch { _ => [] }
+        if !entries.is_empty() { return installed }
+    }
+    "app/assets/apps"
+}
+
+pub fn resolve_icons_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let local = std.sys.Fs.list("app/assets/icons") catch { _ => [] }
+    if !local.is_empty() { return "app/assets/icons" }
+    let data_home = match std.sys.Env.var_non_empty("XDG_DATA_HOME") {
+        .Some(v) => v
+        .None => match std.sys.Env.var_non_empty("HOME") {
+            .Some(h) => "$h/.local/share"
+            .None => ""
+        }
+    }
+    if !data_home.is_empty() {
+        let installed = "$data_home/tablet-controls/icons"
+        let entries = std.sys.Fs.list(installed) catch { _ => [] }
+        if !entries.is_empty() { return installed }
+    }
+    "app/assets/icons"
+}
+
+priv fn load_icon_png(mut sh: ui.Window, dir: str, file: str) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let path = "$dir/$file"
+    let raw = std.sys.Fs.read_regular_bounded(path, 256u64 * 1024u64) catch {
+        _ => return ui.ImageId.none()
+    }
+    let img = image.decode(raw.view_of(), image.Caps.default()) catch {
+        _ => return ui.ImageId.none()
+    }
+    sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+}
+
+pub fn load_coolicons(mut sh: ui.Window) -> IconSet needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    let dir = resolve_icons_dir()
+    let app_dir = resolve_apps_icons_dir()
+    IconSet {
+        brand_mark: load_icon_png(mut sh, dir, "brand-mark.png"),
+        tablet_primary: load_icon_png(mut sh, dir, "tablet-primary.png"),
+        tablet_muted: load_icon_png(mut sh, dir, "tablet-muted.png"),
+        monitor_primary: load_icon_png(mut sh, dir, "monitor-primary.png"),
+        monitor_muted: load_icon_png(mut sh, dir, "monitor-muted.png"),
+        pen_primary: load_icon_png(mut sh, dir, "pen-tool-primary.png"),
+        pen_muted: load_icon_png(mut sh, dir, "pen-tool-muted.png"),
+        grid_primary: load_icon_png(mut sh, dir, "grid-primary.png"),
+        grid_muted: load_icon_png(mut sh, dir, "grid-muted.png"),
+        puzzle_primary: load_icon_png(mut sh, dir, "puzzle-primary.png"),
+        puzzle_muted: load_icon_png(mut sh, dir, "puzzle-muted.png"),
+        usb_primary: load_icon_png(mut sh, dir, "usb-primary.png"),
+        usb_muted: load_icon_png(mut sh, dir, "usb-muted.png"),
+        cpu_primary: load_icon_png(mut sh, dir, "cpu-primary.png"),
+        cpu_muted: load_icon_png(mut sh, dir, "cpu-muted.png"),
+        layers_primary: load_icon_png(mut sh, dir, "layers-primary.png"),
+        layers_muted: load_icon_png(mut sh, dir, "layers-muted.png"),
+        window_primary: load_icon_png(mut sh, dir, "window-sidebar-primary.png"),
+        window_muted: load_icon_png(mut sh, dir, "window-sidebar-muted.png"),
+        plus_muted: load_icon_png(mut sh, dir, "plus-muted.png"),
+        save_white: load_icon_png(mut sh, dir, "save-white.png"),
+        save_muted: load_icon_png(mut sh, dir, "save-muted.png"),
+        undo_muted: load_icon_png(mut sh, dir, "undo-muted.png"),
+        rotate_right_muted: load_icon_png(mut sh, dir, "rotate-right-muted.png"),
+        rotate_left_muted: load_icon_png(mut sh, dir, "rotate-left-muted.png"),
+        package_muted: load_icon_png(mut sh, dir, "package-muted.png"),
+        package_upload_muted: load_icon_png(mut sh, dir, "package-upload-muted.png"),
+        trash_muted: load_icon_png(mut sh, dir, "trash-muted.png"),
+        chevron_down: load_icon_png(mut sh, dir, "chevron-down-ink.png"),
+        app_krita: load_icon_png(mut sh, app_dir, "krita.png"),
+        app_blender: load_icon_png(mut sh, app_dir, "blender.png"),
+        app_inkscape: load_icon_png(mut sh, app_dir, "inkscape.png"),
+    }
+}
+
+pub fn app_display_name(app_id: str) -> str {
+    let lower = ascii_lower(app_id)
+    if lower.contains("krita") { return "Krita" }
+    if lower.contains("blender") { return "Blender" }
+    if lower.contains("inkscape") { return "Inkscape" }
+    if lower.contains("gimp") { return "GIMP" }
+    if lower.contains("obsidian") { return "Obsidian" }
+    if lower.contains("firefox") { return "Firefox" }
+    if lower.contains("aseprite") { return "Aseprite" }
+    if lower.contains("xournal") { return "Xournal++" }
+    if lower.contains("osu") { return "osu!" }
+    // Strip reverse-DNS prefix like org.kde.foo -> Foo
+    let parts = app_id.split(".")
+    if parts.len() > 1u64 {
+        let last = parts[parts.len() - 1u64]
+        if !last.is_empty() { return last.clone() }
+    }
+    app_id.clone()
+}
+
+pub fn app_icon_for(icons: IconSet, app_id: str, selected: bool) -> ui.ImageId {
+    let lower = ascii_lower(app_id)
+    if lower.contains("krita") && !icons.app_krita.is_none() { return icons.app_krita }
+    if lower.contains("blender") && !icons.app_blender.is_none() { return icons.app_blender }
+    if lower.contains("inkscape") && !icons.app_inkscape.is_none() { return icons.app_inkscape }
+    if selected { icons.window_primary } else { icons.window_muted }
+}
+
+pub fn draw_icon<Msg>(mut v: ui.View<Msg>, key: str, img: ui.ImageId, size: f32) {
+    if !img.is_none() {
+        v.image(key, ui.Size { w: size, h: size }, img)
+    }
+}

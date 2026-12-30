@@ -1,0 +1,748 @@
+namespace tablet_controls
+
+priv fn load_png_image(mut sh: ui.Window, path: str) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let raw = std.sys.Fs.read_regular_bounded(path, 16u64 * 1024u64 * 1024u64) catch {
+        _ => return ui.ImageId.none()
+    }
+    let img = image.decode(raw.view_of(), image.Caps.default()) catch {
+        _ => return ui.ImageId.none()
+    }
+    sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+}
+
+priv fn load_screen_preview(mut sh: ui.Window) -> (ui.ImageId, f32, f32) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, ui.WindowHost } {
+    match capture_screen_preview() {
+        .Some(path) => {
+            defer { let _ = std.sys.Fs.remove(path) catch { _ => () } }
+            let raw = std.sys.Fs.read_regular_bounded(path, 32u64 * 1024u64 * 1024u64) catch {
+                _ => return (ui.ImageId.none(), 16.0, 9.0)
+            }
+            let img = image.decode(raw.view_of(), image.Caps.default()) catch {
+                _ => return (ui.ImageId.none(), 16.0, 9.0)
+            }
+            let id = sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+            (id, img.w.to_f32(), img.h.to_f32())
+        }
+        .None => (ui.ImageId.none(), 16.0, 9.0)
+    }
+}
+
+priv fn load_device_images(mut sh: ui.Window, device: DeviceSpec) -> (ui.ImageId, ui.ImageId) needs { std.sys.Fs, ui.WindowHost } {
+    let t_path = device_asset_path(device, device.assets.tablet_image)
+    let p_path = device_asset_path(device, device.assets.pen_image)
+    let t_img = load_png_image(mut sh, t_path)
+    let p_img = load_png_image(mut sh, p_path)
+    (t_img, p_img)
+}
+
+priv fn init_device_state(mut s: AppState, device: DeviceSpec) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    s.settings_path = settings_path_for(device)
+    s.active_profile = .None
+    s.active_ring_mode_ix = 0u64
+    s.binding_editor.open = false
+    s.error = ""
+    s.notice = ""
+    s.toast = ""
+    s.plugin_changes = []
+    s.plugin_error = ""
+    s.plugin_notice = ""
+
+    if s.demo_mode {
+        s.saved = demo_settings()
+        s.draft = demo_settings()
+        s.saved_revision = "demo"
+        s.status = DeviceStatus {
+            connected: true,
+            filter_loaded: true,
+            running_apps: ["org.kde.krita", "blender", "gimp", "inkscape"],
+        }
+        s.plugins = .Some(demo_plugin_snapshot(device))
+        return
+    }
+
+    match load_settings_at(s.settings_path) {
+        .Ok(ver) => {
+            s.saved = clone_settings(ver.settings)
+            s.draft = ver.settings
+            s.saved_revision = ver.revision
+        }
+        .Err(err) => {
+            s.saved = default_settings()
+            s.draft = default_settings()
+            s.saved_revision = ""
+            s.error = err
+        }
+    }
+    s.status = probe_status(device)
+}
+
+pub fn handle_msg(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let device = active_device(s)
+    match move msg {
+        .Noop => ()
+        .Quit => cmds.quit()
+        .SelectDevice { ix } => {
+            s.device_menu_open = false
+            if ix < s.devices.len() && ix != s.active_device_ix {
+                s.active_device_ix = ix
+                if ix < s.device_images.len() {
+                    let (t_img, p_img) = s.device_images[ix]
+                    s.tablet_img = t_img
+                    s.pen_img = p_img
+                }
+                let next_dev = active_device(s)
+                init_device_state(mut s, next_dev)
+            }
+        }
+        .ToggleDeviceMenu => {
+            s.device_menu_open = !s.device_menu_open
+        }
+        .CloseDeviceMenu => {
+            s.device_menu_open = false
+        }
+        .RefreshDevices => {
+            s.device_menu_open = false
+            if !s.demo_mode {
+                let live_names = discover_otd_tablets()
+                for i in 0..live_names.len() {
+                    let name = live_names[i]
+                    let exists = false
+                    for j in 0..s.devices.len() {
+                        if eq_ignore_ascii_case(s.devices[j].otd.tablet_name, name) {
+                            exists = true
+                            break
+                        }
+                    }
+                    if !exists {
+                        s.devices.push(generic_otd_device(name))
+                        s.device_images.push((ui.ImageId.none(), ui.ImageId.none()))
+                    }
+                }
+            }
+        }
+        .SelectTab { tab } => {
+            s.tab = tab
+            if tab is .Area && !s.demo_mode && !s.area.dirty {
+                match read_area_config(device) {
+                    .Ok(ac) => s.area = ac
+                    .Err(err) => s.area.error = err
+                }
+            }
+            if tab is .Plugins && s.plugins is .None {
+                if s.demo_mode {
+                    s.plugins = .Some(demo_plugin_snapshot(device))
+                } else {
+                    match list_driver_plugins(device) {
+                        .Ok(snap) => { s.plugins = .Some(snap); s.plugin_error = "" }
+                        .Err(err) => s.plugin_error = err
+                    }
+                }
+            }
+        }
+        .SelectProfile { id } => {
+            s.active_profile = id
+            s.binding_editor.open = false
+        }
+        .ToggleEnabled => {
+            s.draft.enabled = !s.draft.enabled
+            s.toast = ""
+            s.notice = ""
+        }
+        .Discard => {
+            s.draft = clone_settings(s.saved)
+            s.error = ""
+            s.notice = "Unsaved edits discarded."
+            s.toast = ""
+        }
+        .Save => {
+            if !is_dirty(s) { return }
+            if s.demo_mode {
+                s.saved = clone_settings(s.draft)
+                s.toast = "Changes saved (preview)"
+                s.error = ""
+                return
+            }
+            match save_settings_at(s.settings_path, s.draft, s.saved_revision) {
+                .Ok(ver) => {
+                    s.saved = clone_settings(ver.settings)
+                    s.draft = ver.settings
+                    s.saved_revision = ver.revision
+                    s.error = ""
+                    s.notice = ""
+                    s.toast = "Changes saved"
+                }
+                .Err(err) => {
+                    s.error = err
+                    s.toast = ""
+                }
+            }
+        }
+        .RefreshStatus => {
+            if !s.demo_mode {
+                s.status = probe_status(device)
+            }
+        }
+        .ToggleGroup { group } => {
+            let cur = effective_group(s.draft, s.active_profile, group)
+            set_group_field(mut s.draft, s.active_profile, group, .Some(!cur))
+            s.toast = ""
+        }
+        .CycleGroupOverride { group } => {
+            let own = own_group(s.draft, s.active_profile, group)
+            let next: Option<bool> = match own {
+                .None => .Some(true)
+                .Some(true) => .Some(false)
+                .Some(false) => .None
+            }
+            set_group_field(mut s.draft, s.active_profile, group, next)
+            s.toast = ""
+        }
+        .SelectRingMode { ix } => {
+            if ix < device.ring.modes.len() {
+                s.active_ring_mode_ix = ix
+            }
+        }
+        .SetRingDir { dir } => {
+            let ix = if s.active_ring_mode_ix < device.ring.modes.len() { s.active_ring_mode_ix } else { 0u64 }
+            if ix < device.ring.modes.len() {
+                set_ring_direction(mut s.draft, s.active_profile, device.ring.modes[ix], dir)
+                s.toast = ""
+            }
+        }
+        .OpenBinding { id, label, mark, group } => {
+            s.binding_editor = BindingEditorState {
+                open: true,
+                control_id: id,
+                control_label: label,
+                control_mark: mark,
+                group,
+                listening: true,
+                manual_text: "",
+                manual_error: "",
+                capture_hint: "",
+            }
+        }
+        .CloseBinding => {
+            s.binding_editor.open = false
+            s.binding_editor.listening = false
+        }
+        .ToggleListening => {
+            s.binding_editor.listening = !s.binding_editor.listening
+        }
+        .CaptureShortcut { shortcut } => {
+            set_binding(mut s.draft, s.active_profile, s.binding_editor.control_id, .Some(shortcut))
+            s.binding_editor.open = false
+            s.binding_editor.listening = false
+            s.toast = ""
+        }
+        .SetBindingValue { value } => {
+            set_binding(mut s.draft, s.active_profile, s.binding_editor.control_id, value)
+            s.binding_editor.open = false
+            s.toast = ""
+        }
+        .ManualBindingChange { text } => {
+            s.binding_editor.manual_text = text
+            s.binding_editor.manual_error = ""
+            s.binding_editor.listening = false
+        }
+        .SubmitManualBinding => {
+            let raw = s.binding_editor.manual_text.trim()
+            if raw.is_empty() {
+                s.binding_editor.manual_error = "Enter one or more OTD key names joined by +."
+                return
+            }
+            if validate_action(raw) is .Some(err) {
+                s.binding_editor.manual_error = err
+                return
+            }
+            set_binding(mut s.draft, s.active_profile, s.binding_editor.control_id, .Some(raw))
+            s.binding_editor.open = false
+            s.toast = ""
+        }
+        .SetGamma { gamma } => {
+            set_pressure_gamma(mut s.draft, s.active_profile, .Some(gamma))
+            s.toast = ""
+        }
+        .ResetGamma => {
+            let inherited = s.active_profile is .Some(_) && !has_own_pressure_gamma(s.draft, s.active_profile)
+            if inherited {
+                let cur = effective_pressure_gamma(s.draft, s.active_profile)
+                set_pressure_gamma(mut s.draft, s.active_profile, .Some(cur))
+            } else if s.active_profile is .Some(_) {
+                set_pressure_gamma(mut s.draft, s.active_profile, .None)
+            } else {
+                set_pressure_gamma(mut s.draft, .None, .Some(1.0))
+            }
+            s.toast = ""
+        }
+        .ToggleSoftZones => {
+            s.draft.global.has_soft_zones = true
+            s.draft.global.soft_zones.has_enabled = true
+            s.draft.global.soft_zones.enabled = !s.draft.global.soft_zones.enabled
+            s.toast = ""
+        }
+        .SetSoftZoneHeight { height } => {
+            s.draft.global.has_soft_zones = true
+            s.draft.global.soft_zones.has_height_percent = true
+            s.draft.global.soft_zones.height_percent = height
+            s.toast = ""
+        }
+        .SetSoftZoneArmButton { button } => {
+            s.draft.global.has_soft_zones = true
+            s.draft.global.soft_zones.has_arm_pen_button = true
+            s.draft.global.soft_zones.arm_pen_button = button
+            s.toast = ""
+        }
+        .OpenAddProfile => {
+            s.add_profile = AddProfileModal {
+                open: true,
+                manual_text: "",
+                error: "",
+            }
+        }
+        .CloseAddProfile => {
+            s.add_profile.open = false
+        }
+        .AddProfileFieldChange { text } => {
+            s.add_profile.manual_text = text
+            s.add_profile.error = ""
+        }
+        .PickRunningApp { app_id } => {
+            add_app_profile(mut s.draft, app_id)
+            s.active_profile = .Some(app_id)
+            s.add_profile.open = false
+            s.toast = ""
+        }
+        .SubmitAddProfile => {
+            let id = s.add_profile.manual_text.trim()
+            if validate_app_id(id) is .Some(err) {
+                s.add_profile.error = err
+                return
+            }
+            if find_app_index(s.draft, id) is .Some(_) {
+                s.add_profile.error = "This app already has a profile."
+                return
+            }
+            add_app_profile(mut s.draft, id)
+            s.active_profile = .Some(id)
+            s.add_profile.open = false
+            s.toast = ""
+        }
+        .RemoveActiveProfile => {
+            if s.active_profile is .Some(id) {
+                remove_app_profile(mut s.draft, id)
+                s.active_profile = .None
+                s.toast = ""
+            }
+        }
+        .RefreshPlugins => {
+            s.plugin_error = ""
+            s.plugin_notice = ""
+            if s.demo_mode {
+                s.plugins = .Some(demo_plugin_snapshot(device))
+                s.plugin_notice = "Plugin list refreshed (preview)."
+                return
+            }
+            match list_driver_plugins(device) {
+                .Ok(snap) => { s.plugins = .Some(snap) }
+                .Err(err) => s.plugin_error = err
+            }
+        }
+        .TogglePlugin { kind, id, current_enabled } => {
+            let cur = pending_plugin_enabled(s, kind, id, current_enabled)
+            let next_val = !cur
+            let kept: Vec<DriverPluginChange> = []
+            for i in 0..s.plugin_changes.len() {
+                let ch = s.plugin_changes[i]
+                if !(ch.kind == kind && ch.id == id) {
+                    kept.push(DriverPluginChange { kind: ch.kind, id: ch.id.clone(), enabled: ch.enabled })
+                }
+            }
+            if next_val != current_enabled {
+                kept.push(DriverPluginChange { kind, id, enabled: next_val })
+            }
+            s.plugin_changes = move kept
+            s.plugin_notice = ""
+        }
+        .DiscardPluginChanges => {
+            s.plugin_changes = []
+            s.plugin_notice = ""
+        }
+        .ApplyPluginChanges => {
+            if s.plugin_changes.is_empty() { return }
+            if s.demo_mode {
+                s.plugin_changes = []
+                s.plugin_notice = "Plugin changes applied (preview)."
+                return
+            }
+            match apply_driver_plugin_changes(device, s.plugin_changes) {
+                .Ok(snap) => {
+                    s.plugins = .Some(snap)
+                    s.plugin_changes = []
+                    s.plugin_error = ""
+                    s.plugin_notice = "Plugin changes applied and saved as defaults."
+                    s.status = probe_status(device)
+                }
+                .Err(err) => s.plugin_error = err
+            }
+        }
+        .EnableRequiredFilter => {
+            if s.demo_mode {
+                s.plugin_notice = "${device.otd.filter_name} enabled (preview)."
+                return
+            }
+            let req: Vec<DriverPluginChange> = [
+                DriverPluginChange { kind: .Filter, id: device.otd.filter_id.clone(), enabled: true },
+            ]
+            match apply_driver_plugin_changes(device, req) {
+                .Ok(snap) => {
+                    s.plugins = .Some(snap)
+                    s.plugin_error = ""
+                    s.plugin_notice = "${device.otd.filter_name} enabled and saved as default."
+                    s.status = probe_status(device)
+                }
+                .Err(err) => s.plugin_error = err
+            }
+        }
+        .UninstallPlugin { package_name } => {
+            if s.demo_mode {
+                s.plugin_notice = "Removed $package_name (preview)."
+                return
+            }
+            match uninstall_driver_plugin(device, package_name) {
+                .Ok(snap) => {
+                    s.plugins = .Some(snap)
+                    s.plugin_error = ""
+                    s.plugin_notice = "Removed $package_name."
+                    s.status = probe_status(device)
+                }
+                .Err(err) => s.plugin_error = err
+            }
+        }
+        .SetRotation { degrees } => {
+            s.area.rotation = degrees
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .SetAreaMode { mode } => {
+            s.area.area_mode = mode.clone()
+            if eq_ignore_ascii_case(mode, "Full Area") {
+                s.area.tablet_w = s.area.full_w
+                s.area.tablet_h = s.area.full_h
+                s.area.tablet_x = s.area.full_w * 0.5
+                s.area.tablet_y = s.area.full_h * 0.5
+                s.area.lock_aspect_ratio = false
+            } else if eq_ignore_ascii_case(mode, "Screen Ratio") {
+                s.area.tablet_w = s.area.full_w
+                s.area.tablet_h = s.area.full_w * 9.0 / 16.0
+                if s.area.tablet_h > s.area.full_h {
+                    s.area.tablet_h = s.area.full_h
+                    s.area.tablet_w = s.area.full_h * 16.0 / 9.0
+                }
+                s.area.tablet_x = s.area.full_w * 0.5
+                s.area.tablet_y = s.area.full_h * 0.5
+                s.area.lock_aspect_ratio = true
+            }
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .AdjustAreaScale { scale_pct } => {
+            let pct = if scale_pct < 25 { 25 } else if scale_pct > 100 { 100 } else { scale_pct }
+            let frac = pct.to_f64() / 100.0
+            s.area.area_mode = if pct == 100 { "Full Area" } else { "Custom" }
+            s.area.tablet_w = s.area.full_w * frac
+            s.area.tablet_h = if s.area.lock_aspect_ratio {
+                let h = s.area.tablet_w * 9.0 / 16.0
+                if h > s.area.full_h { s.area.full_h } else { h }
+            } else {
+                s.area.full_h * frac
+            }
+            s.area.tablet_x = s.area.full_w * 0.5
+            s.area.tablet_y = s.area.full_h * 0.5
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .ToggleAspectLock => {
+            s.area.lock_aspect_ratio = !s.area.lock_aspect_ratio
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .ToggleClipping => {
+            s.area.clipping = !s.area.clipping
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .ToggleAreaLimiting => {
+            s.area.area_limiting = !s.area.area_limiting
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .SetOutputMode { mode } => {
+            s.area.output_mode = mode
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .SelectDisplay { index } => {
+            s.area.display_index = index
+            s.area.dirty = true
+            s.area.notice = ""
+        }
+        .RefreshAreaSettings => {
+            s.area.error = ""
+            s.area.notice = ""
+            if s.demo_mode {
+                s.area.notice = "Area settings refreshed (preview)."
+                return
+            }
+            match read_area_config(device) {
+                .Ok(ac) => s.area = ac
+                .Err(err) => s.area.error = err
+            }
+        }
+        .ApplyAreaSettings => {
+            if s.demo_mode {
+                s.area.dirty = false
+                s.area.notice = "Working area applied (preview)."
+                return
+            }
+            match apply_area_config(device, s.area) {
+                .Ok(ac) => {
+                    s.area = ac
+                    s.area.dirty = false
+                    s.area.error = ""
+                    s.area.notice = "Working area applied and saved as defaults."
+                }
+                .Err(err) => s.area.error = err
+            }
+        }
+        .OpenInstallZip => {
+            s.install_zip = InstallZipModal {
+                open: true,
+                path_text: "",
+                error: "",
+            }
+        }
+        .CloseInstallZip => {
+            s.install_zip.open = false
+        }
+        .InstallZipFieldChange { text } => {
+            s.install_zip.path_text = text
+            s.install_zip.error = ""
+        }
+        .SubmitInstallZip => {
+            let path = s.install_zip.path_text.trim()
+            if s.demo_mode {
+                s.install_zip.open = false
+                s.plugin_notice = "Plugin ZIP installed (preview)."
+                return
+            }
+            match install_driver_plugin_zip(device, path) {
+                .Ok(snap) => {
+                    s.plugins = .Some(snap)
+                    s.install_zip.open = false
+                    s.plugin_error = ""
+                    s.plugin_notice = "Plugin installed."
+                }
+                .Err(err) => s.install_zip.error = err
+            }
+        }
+    }
+}
+
+priv fn validate_all_devices_cli(devices_root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let entries = std.sys.Fs.list(devices_root) catch {
+        e => {
+            std.sys.Stdio.eprintln("error: could not list $devices_root: ${e.kind.message()}")
+            return 1u8
+        }
+    }
+    let count: u64 = 0u64
+    let errors: u64 = 0u64
+    for i in 0..entries.len() {
+        let slug = entries[i].name
+        if slug.starts_with(".") || slug == "README.md" || slug == "device.schema.json" { continue }
+        let path = "$devices_root/$slug/device.json"
+        let text = std.sys.Fs.read_text(path) catch { _ => continue }
+        count += 1u64
+        let parsed = parse_device_manifest(text, "$devices_root/$slug") catch {
+            e => {
+                std.sys.Stdio.eprintln("FAIL $path: ${e.format()}")
+                errors += 1u64
+                continue
+            }
+        }
+        if validate_device_manifest(parsed) is .Some(err) {
+            std.sys.Stdio.eprintln("FAIL $path: $err")
+            errors += 1u64
+        } else {
+            let _ = std.sys.Stdio.write_out("OK   $path (${parsed.name})\n") catch { _ => () }
+        }
+    }
+    if count == 0u64 || errors > 0u64 { return 1u8 }
+    0u8
+}
+
+priv fn list_devices_cli(devices_root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let devices = discover_devices(devices_root)
+    for i in 0..devices.len() {
+        let d = devices[i]
+        let _ = std.sys.Stdio.write_out("${d.id}\t${d.name}\t${d.usb.vendor_id}\t${d.otd.tablet_name}\n") catch { _ => () }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let demo = false
+        let want_device = ""
+        let want_tab = WorkspaceTab.Tablet
+        let validate_only = false
+        let list_only = false
+        let daemon_mode = false
+        let toggle_mode = false
+        let setup_mode = false
+        let setup_apply = false
+        let standard_window = false
+
+        for i in 0..args.len() {
+            let a = args[i]
+            if a == "--demo" { demo = true }
+            else if a == "--validate-devices" { validate_only = true }
+            else if a == "--list-devices" { list_only = true }
+            else if a == "--daemon" || a == "daemon" { daemon_mode = true }
+            else if a == "--toggle" || a == "toggle" { toggle_mode = true }
+            else if a == "--setup" || a == "setup" { setup_mode = true }
+            else if a == "--apply" { setup_apply = true }
+            else if a == "--window" { standard_window = true }
+            else if a == "--panel" { standard_window = false }
+            else if a == "--device" && i + 1u64 < args.len() { want_device = args[i + 1u64].clone() }
+            else if a == "--tab" && i + 1u64 < args.len() {
+                let t = args[i + 1u64]
+                if t == "area" { want_tab = .Area }
+                else if t == "pen" { want_tab = .Pen }
+                else if t == "soft" { want_tab = .Soft }
+                else if t == "plugins" { want_tab = .Plugins }
+                else { want_tab = .Tablet }
+            }
+        }
+
+        if daemon_mode {
+            return run_daemon()
+        }
+        if toggle_mode {
+            if close_running_panel() { return 0u8 }
+            if send_daemon_command("toggle") { return 0u8 }
+            // No daemon running: fall through and open the floating panel directly
+        }
+
+        let devices_root = resolve_devices_root()
+        if setup_mode {
+            return run_setup_cli(devices_root, setup_apply)
+        }
+        if validate_only {
+            return validate_all_devices_cli(devices_root)
+        }
+        if list_only {
+            return list_devices_cli(devices_root)
+        }
+
+        let devices = discover_devices(devices_root)
+        if !demo {
+            let live_names = discover_otd_tablets()
+            for i in 0..live_names.len() {
+                let name = live_names[i]
+                let exists = false
+                for j in 0..devices.len() {
+                    if eq_ignore_ascii_case(devices[j].otd.tablet_name, name) {
+                        exists = true
+                        break
+                    }
+                }
+                if !exists {
+                    devices.push(generic_otd_device(name))
+                }
+            }
+        }
+        let active_ix: u64 = 0u64
+        if !want_device.is_empty() {
+            for i in 0..devices.len() {
+                if eq_ignore_ascii_case(devices[i].id, want_device) {
+                    active_ix = i
+                    break
+                }
+            }
+        } else if !demo {
+            // Auto-select first connected USB device
+            for i in 0..devices.len() {
+                if probe_usb_connected(USB_SYSFS_ROOT, devices[i].usb) {
+                    active_ix = i
+                    break
+                }
+            }
+        }
+
+        let floating = !standard_window
+        let state = AppState {
+            devices,
+            active_device_ix: active_ix,
+            tab: want_tab,
+            demo_mode: demo,
+            floating_panel: floating,
+        }
+        let dev = active_device(state)
+        init_device_state(mut state, dev)
+
+        let pid_path = register_panel_pid()
+        defer { unregister_panel_pid(pid_path) }
+
+        provide { ui.WindowHost, ui.WaylandHost } {
+            let win_w: f32 = if floating { 1212.0 } else { 1240.0 }
+            let win_h: f32 = if floating { 812.0 } else { 820.0 }
+            let sh = if floating {
+                ui.Window.open_layer(
+                    win_w,
+                    win_h,
+                    "tablet-controls",
+                    .Light,
+                    ui.SurfaceMode.FloatingPanel { focus: ui.PanelFocus.Activating },
+                    ui.WaylandOptions { layer: .Some(ui.WaylandLayer.Top), keyboard: ui.WaylandKeyboard.OnDemand },
+                )
+            } else {
+                ui.Window.open(win_w, win_h, "${dev.name} — tablet controls", .Light, ui.SurfaceMode.Standard {})
+            }
+            if !sh.is_open() { return 2u8 }
+            let _ = sh.font(ui.FACE_REGULAR, "Space Grotesk", 0u8)
+            let _ = sh.font(ui.FACE_MEDIUM, "Space Grotesk", 1u8)
+            let _ = sh.font(ui.FACE_SEMIBOLD, "Space Grotesk", 2u8)
+            let _ = sh.font(ui.FACE_BOLD, "Space Grotesk", 3u8)
+            let _ = sh.font(ui.FACE_MONO, "IBM Plex Mono", 0u8)
+            let _ = sh.font(ui.FACE_TABULAR_MONO, "IBM Plex Mono", 1u8)
+
+            let dev_imgs: Vec<(ui.ImageId, ui.ImageId)> = []
+            for i in 0..state.devices.len() {
+                dev_imgs.push(load_device_images(mut sh, state.devices[i]))
+            }
+            if state.active_device_ix < dev_imgs.len() {
+                let (t_img, p_img) = dev_imgs[state.active_device_ix]
+                state.tablet_img = t_img
+                state.pen_img = p_img
+            }
+            state.device_images = move dev_imgs
+            state.icons = load_coolicons(mut sh)
+            let (scr_id, scr_w, scr_h) = load_screen_preview(mut sh)
+            state.screen_img = scr_id
+            state.screen_img_w = if scr_w > 1.0 { scr_w } else { 16.0 }
+            state.screen_img_h = if scr_h > 1.0 { scr_h } else { 9.0 }
+
+            let w = ui.Scene.open<Msg>(512, win_w, win_h)
+            sh.run_with(mut w, mut state, 16u64, draw_app) { mut s, move msg, move cmds =>
+                let c = move cmds
+                handle_msg(mut s, move msg, mut c)
+                move c
+            }
+            sh.close()
+            0u8
+        }
+    }
+}

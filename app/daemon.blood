@@ -1,0 +1,204 @@
+namespace tablet_controls
+
+priv fn runtime_state_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let os = std.os.target_os()
+    let base = if os == 2u8 {
+        match std.sys.Env.var_non_empty("LOCALAPPDATA") {
+            .Some(v) => "$v\\tablet-controls"
+            .None => match std.sys.Env.var_non_empty("TEMP") {
+                .Some(v) => "$v\\tablet-controls"
+                .None => "."
+            }
+        }
+    } else if os == 1u8 {
+        match std.sys.Env.var_non_empty("HOME") {
+            .Some(h) => "$h/Library/Caches/tablet-controls"
+            .None => "/tmp/tablet-controls"
+        }
+    } else {
+        match std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") {
+            .Some(v) => "$v/tablet-controls"
+            .None => match std.sys.Env.var_non_empty("XDG_CONFIG_HOME") {
+                .Some(v) => "$v/tablet-controls"
+                .None => match std.sys.Env.var_non_empty("HOME") {
+                    .Some(h) => "$h/.config/tablet-controls"
+                    .None => "/tmp/tablet-controls"
+                }
+            }
+        }
+    }
+    let _ = std.sys.Fs.make_dir_all(base) catch { _ => () }
+    base
+}
+
+priv fn runtime_file(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let dir = runtime_state_dir()
+    let sep = if std.os.target_os() == 2u8 { "\\" } else { "/" }
+    "$dir${sep}$name"
+}
+
+pub fn panel_pid_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    runtime_file("panel.pid")
+}
+
+pub fn daemon_lock_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    runtime_file("daemon.lock")
+}
+
+priv fn parse_u64_ascii(s: str) -> Option<u64> {
+    let t = s.trim()
+    if t.is_empty() { return .None }
+    let acc: u64 = 0u64
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b < 48u8 || b > 57u8 { return .None }
+        acc = acc * 10u64 + (b - 48u8).to_u64()
+    }
+    .Some(acc)
+}
+
+pub fn register_panel_pid() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let path = panel_pid_path()
+    let pid = std.sys.Process.pid()
+    let _ = std.sys.write_text(path, "$pid\n") catch { _ => () }
+    path
+}
+
+pub fn unregister_panel_pid(path: str) needs { std.sys.Fs } {
+    let _ = std.sys.Fs.remove(path) catch { _ => () }
+}
+
+pub fn close_running_panel() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let path = panel_pid_path()
+    let text = std.sys.Fs.read_text(path) catch { _ => return false }
+    let pid = match parse_u64_ascii(text) {
+        .Some(v) if v > 0u64 => v
+        _ => {
+            let _ = std.sys.Fs.remove(path) catch { _ => () }
+            return false
+        }
+    }
+    let alive = try {
+        std.sys.Process.kill(pid, 0)?
+        true
+    } catch { _ => false }
+    if !alive {
+        let _ = std.sys.Fs.remove(path) catch { _ => () }
+        return false
+    }
+    let _ = std.sys.Process.kill(pid, 15) catch { _ => () }
+    let _ = std.sys.Fs.remove(path) catch { _ => () }
+    true
+}
+
+priv fn random_hex_token() -> str needs { std.sys.Random } {
+    let raw = std.sys.Random.bytes(16u64) catch { _ => Vec.filled(16u64, 0u8) }
+    let hex = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    for i in 0..raw.len() {
+        let b = raw[i].to_u64()
+        out.push_byte(hex.byte(b >> 4u64))
+        out.push_byte(hex.byte(b & 15u64))
+    }
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "0" }
+}
+
+/// Sends a command ("toggle" or "quit") to the running background daemon.
+/// Returns true if the daemon accepted the request.
+pub fn send_daemon_command(cmd: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
+    let lock_text = std.sys.Fs.read_text(daemon_lock_path()) catch { _ => return false }
+    let lines = lock_text.lines()
+    if lines.len() < 2u64 { return false }
+    let port_u64 = match parse_u64_ascii(lines[0]) {
+        .Some(p) if p > 0u64 && p < 65536u64 => p
+        _ => return false
+    }
+    let token = lines[1].trim()
+    if token.is_empty() { return false }
+
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001u32 }, port: port_u64.to_u16() }
+    let timeout = Option<std.os.Timespec>.Some(std.os.Timespec { sec: 1, nsec: 0 })
+    let fd = std.sys.Net.connect(addr, timeout) catch { _ => return false }
+    let payload = "$token $cmd\n"
+    let raw = std.bytes.of_str(payload)
+    let ok = try {
+        std.sys.Net.send(fd, raw.view_of())?
+        true
+    } catch { _ => false }
+    let _ = std.sys.Net.close(move fd) catch { _ => () }
+    ok
+}
+
+priv fn spawn_panel_detached() needs { std.sys.Process } {
+    let exe = std.sys.Process.self_path() catch { _ => "tablet-controls" }
+    let os = std.os.target_os()
+    if os == 2u8 {
+        let cmd = std.sys.command("powershell")
+        std.sys.arg(mut cmd, "-NoProfile")
+        std.sys.arg(mut cmd, "-WindowStyle")
+        std.sys.arg(mut cmd, "Hidden")
+        std.sys.arg(mut cmd, "-Command")
+        std.sys.arg(mut cmd, "Start-Process -FilePath '$exe' -ArgumentList '--panel'")
+        let _ = std.sys.Process.run_status(cmd) catch { _ => return }
+    } else {
+        // POSIX background launch that returns immediately so the daemon stays idle & responsive
+        let cmd = std.sys.command("sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "\"$$1\" --panel >/dev/null 2>&1 &")
+        std.sys.arg(mut cmd, "_")
+        std.sys.arg(mut cmd, exe)
+        let _ = std.sys.Process.run_status(cmd) catch { _ => return }
+    }
+}
+
+/// Runs the ultra-low-memory background daemon (~3 MB RSS, 0% CPU, zero GPU context while idle).
+/// Listens on 127.0.0.1 (ephemeral port) with a random per-session token and toggles the
+/// floating overlay panel on demand.
+pub fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    std.sys.Process.ignore_sigpipe()
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001u32 }, port: 0u16 }
+    let listener = std.sys.Net.listen(addr, std.sys.ListenOptions {}) catch {
+        e => {
+            std.sys.Stdio.eprintln("tablet-controls --daemon: could not bind loopback socket: ${e.kind.message()}")
+            return 1u8
+        }
+    }
+    let port = std.sys.Net.local_port(listener) catch {
+        _ => {
+            let _ = std.sys.Net.close(move listener) catch { _ => () }
+            return 1u8
+        }
+    }
+    let token = random_hex_token()
+    let pid = std.sys.Process.pid()
+    let lock_path = daemon_lock_path()
+    let _ = std.sys.write_text(lock_path, "$port\n$token\n$pid\n") catch { _ => () }
+    defer {
+        let _ = std.sys.Fs.remove(lock_path) catch { _ => () }
+        let _ = std.sys.Net.close(move listener) catch { _ => () }
+    }
+
+    let _ = std.sys.Stdio.write_out("tablet-controls daemon ready (pid $pid, port $port, idle GPU: 0 MB)\n") catch { _ => () }
+
+    loop {
+        let client = std.sys.Net.accept(listener) catch { _ => continue }
+        let buf = std.bytes.Bytes.with_capacity(256u64)
+        let n = std.sys.Net.recv(client, mut buf) catch { _ => 0u64 }
+        let _ = std.sys.Net.close(move client) catch { _ => () }
+        if n == 0u64 { continue }
+        let msg = std.text.from_utf8_slice(buf.view_of()) catch { _ => "" }
+        let line = msg.trim()
+        if !line.starts_with(token) { continue }
+        let rest = line[token.len()..line.len()].trim()
+        if rest == "quit" {
+            let _ = close_running_panel()
+            break
+        }
+        if rest == "toggle" {
+            if !close_running_panel() {
+                spawn_panel_detached()
+            }
+        }
+    }
+    0u8
+}
