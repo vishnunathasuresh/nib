@@ -159,4 +159,4 @@ dotnet run --project plugin/tests/Hs610Controls.RegressionTests.csproj
 
 ---
 
-[Contributing](CONTRIBUTING.md) · [Supported Devices](devices/README.md) · [Agent Guide](AGENTS.md) · [Setup Skill](skills/tablet-setup/SKILL.md) · [Add Device Skill](skills/add-tablet-device/SKILL.md)
+[Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [GPL-3.0 License](LICENSE) · [Supported Devices](devices/README.md) · [Agent Guide](AGENTS.md) · [Setup Skill](skills/tablet-setup/SKILL.md) · [Add Device Skill](skills/add-tablet-device/SKILL.md)
