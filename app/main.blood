@@ -709,7 +709,7 @@ pub fn main() -> u8 {
                     ui.WaylandOptions { layer: .Some(ui.WaylandLayer.Top), keyboard: ui.WaylandKeyboard.OnDemand },
                 )
             } else {
-                ui.Window.open(win_w, win_h, "${dev.name} — tablet controls", .Light, ui.SurfaceMode.Standard {})
+                ui.Window.open(win_w, win_h, "${dev.name} — nib.", .Light, ui.SurfaceMode.Standard {})
             }
             if !sh.is_open() { return 2u8 }
             let _ = sh.font(ui.FACE_REGULAR, "Space Grotesk", 0u8)

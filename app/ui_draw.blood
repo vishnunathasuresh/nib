@@ -23,7 +23,7 @@ priv fn draw_top_bar(s: AppState, device: DeviceSpec, mut v: ui.View<Msg>) {
                     v.image("brand_ico", ui.Size { w: 28.0, h: 21.0 }, s.icons.brand_mark)
                 }
                 v.rect("brand_div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
-                v.text("brand_name", "tablet controls", brand_st)
+                v.text("brand_name", "nib.", brand_st)
                 v.rect("dev_div", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: v.style(ui.Style { bg: .Some(c_border()) }) })
                 let dev_trig_st = v.style(ui.Style {
                     bg: .Some(if s.device_menu_open { c_muted() } else { ui.Color.clear() }),
