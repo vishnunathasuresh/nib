@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img" aria-labelledby="t d">
+  <title id="t">nib. — Don't adapt. Remap. Built with Blood. Powered by OpenTabletDriver.</title>
+  <desc id="d">Animated centered hero banner for nib: a diagonal pen stroke carves the geometric nib emblem, followed by the nib. wordmark and tagline on carbon ink.</desc>
+  <style>
+    @font-face {
+      font-family: 'SG';
+      font-weight: 300 700;
+      src: url(data:font/woff2;base64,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) format('woff2');
+    }
+    text { font-family: 'SG', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+
+    .glow { animation: glow 6.5s ease-in-out infinite; }
+    @keyframes glow {
+      0%, 100% { opacity: 0.92; }
+      50% { opacity: 0.58; }
+    }
+
+    /* Diagonal ink trail sweeps in cleanly as the nib carves the chamfer */
+    .trail {
+      animation: trail 1.4s cubic-bezier(.16,.84,.3,1) 0.05s both, trail-breathe 6.5s ease-in-out 1.8s infinite;
+    }
+    @keyframes trail {
+      0% { opacity: 0; transform: translate(-180px, 180px); }
+      40% { opacity: 0.85; }
+      100% { opacity: 0.42; transform: translate(0, 0); }
+    }
+    @keyframes trail-breathe {
+      0%, 100% { opacity: 0.42; }
+      50% { opacity: 0.62; }
+    }
+
+    /* Emblem floats gently after settling */
+    .mark-wrap {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: mark-float 6s ease-in-out 1.6s infinite;
+    }
+    @keyframes mark-float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-4px); }
+    }
+
+    /* Outer tablet body draws itself smoothly from the chamfer */
+    .mark-body {
+      stroke-dasharray: 98;
+      stroke-dashoffset: 98;
+      animation: draw-body 0.95s cubic-bezier(.22,.9,.32,1) 0.12s forwards;
+    }
+    @keyframes draw-body {
+      to { stroke-dashoffset: 0; }
+    }
+
+    /* The 45-degree nib blade slices in */
+    .mark-nib {
+      animation: nib-slice 0.62s cubic-bezier(.16,.9,.28,1) 0.05s both;
+    }
+    @keyframes nib-slice {
+      from { opacity: 0; transform: translate(-14px, 14px); }
+      to { opacity: 1; transform: translate(0, 0); }
+    }
+
+    /* Subtle crimson sheen sweeping down the nib chamfer every 6.5s */
+    .nib-sheen {
+      stroke-dasharray: 18;
+      stroke-dashoffset: 18;
+      animation: nib-trace 6.5s cubic-bezier(.4,0,.2,1) 1.7s infinite;
+    }
+    @keyframes nib-trace {
+      0%, 14% { stroke-dashoffset: 18; opacity: 0; }
+      26% { opacity: 0.95; }
+      44% { stroke-dashoffset: 0; opacity: 0.95; }
+      58%, 100% { stroke-dashoffset: -18; opacity: 0; }
+    }
+
+    /* Express keys pop in sequentially and gently pulse */
+    .ek1 {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: key-in 0.45s cubic-bezier(.22,1.28,.36,1) 0.56s both, key-tap 6.5s ease-in-out 2.4s infinite;
+    }
+    .ek2 {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: key-in 0.45s cubic-bezier(.22,1.28,.36,1) 0.68s both, key-tap 6.5s ease-in-out 2.85s infinite;
+    }
+    @keyframes key-in {
+      from { opacity: 0; transform: scale(0.35); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    @keyframes key-tap {
+      0%, 84%, 100% { transform: scale(1); }
+      90% { transform: scale(0.87); }
+      96% { transform: scale(1.04); }
+    }
+
+    /* Staggered wordmark letters (Bloodcast rhythm) */
+    .l {
+      transform-box: fill-box;
+      transform-origin: 50% 100%;
+      animation: l-in 0.65s cubic-bezier(.24,1.25,.42,1) var(--d) both, l-wave 6.5s ease-in-out calc(var(--d) + 2.4s) infinite;
+    }
+    @keyframes l-in {
+      from { opacity: 0; transform: translateY(38px) scaleY(0.6); }
+      to { opacity: 1; transform: translateY(0) scaleY(1); }
+    }
+    @keyframes l-wave {
+      0%, 14%, 100% { transform: none; }
+      6% { transform: translateY(-7px) scaleY(1.04); }
+    }
+
+    .l-dot {
+      transform-box: fill-box;
+      transform-origin: 50% 100%;
+      animation: dot-in 0.65s cubic-bezier(.24,1.35,.42,1) 0.62s both, l-wave 6.5s ease-in-out 3.02s infinite;
+    }
+    @keyframes dot-in {
+      0% { opacity: 0; transform: translateY(-22px) scale(0.5); fill: #D83B38; }
+      65% { opacity: 1; transform: translateY(2px) scale(1.08); fill: #D83B38; }
+      100% { opacity: 1; transform: translateY(0) scale(1); fill: #EDE9DF; }
+    }
+
+    .tag { animation: up 0.7s cubic-bezier(.22,1,.36,1) 0.78s both; }
+    .sub { animation: up 0.7s cubic-bezier(.22,1,.36,1) 0.96s both; }
+    @keyframes up {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+      .mark-body { stroke-dashoffset: 0 !important; }
+      .nib-sheen { opacity: 0 !important; }
+    }
+  </style>
+
+  <defs>
+    <radialGradient id="glow" cx="0.5" cy="0" r="0.95">
+      <stop offset="0%" stop-color="#D83B38" stop-opacity="0.34"/>
+      <stop offset="52%" stop-color="#5E1716" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#131313" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="redText" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F25651"/>
+      <stop offset="100%" stop-color="#D83B38"/>
+    </linearGradient>
+    <linearGradient id="trailGrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#D83B38" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#D83B38" stop-opacity="0.48"/>
+    </linearGradient>
+    <clipPath id="cardClip">
+      <rect x="1" y="1" width="1198" height="428" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <rect x="0" y="0" width="1200" height="430" fill="#131313"/>
+    <rect class="glow" x="0" y="0" width="1200" height="430" fill="url(#glow)"/>
+
+    <!-- Subtle 45-degree pen-nib slash gliding cleanly into the chamfer without crossing text -->
+    <path class="trail" d="M 667 104 L 620 152 L 485 268 L 468 258 L 606 140 Z" fill="url(#trailGrad)"/>
+
+    <!-- Centered iconic nib geometric emblem -->
+    <g transform="translate(524, 48)">
+      <g class="mark-wrap">
+        <g transform="scale(4.75)">
+          <path
+            class="mark-body"
+            d="M 16.2 22 L 6 22 A 4 4 0 0 1 2 18 L 2 6 A 4 4 0 0 1 6 2 L 26 2 A 4 4 0 0 1 30 6 L 30 12.2 L 19.6 22"
+            stroke="#EDE9DF"
+            stroke-width="2.3"
+            stroke-linecap="butt"
+            stroke-linejoin="miter"
+            fill="none"
+          />
+          <polygon class="mark-nib" points="18.2,23.1 20.6,23.1 31.1,12.8 31.1,11.2 18.2,22.2" fill="#EDE9DF"/>
+          <path class="nib-sheen" d="M 30.2 12.0 L 19.5 22.3" stroke="#E84540" stroke-width="2.4" stroke-linecap="butt" fill="none"/>
+          <rect class="ek1" x="6.2" y="6.0" width="3.8" height="3.8" rx="0.3" fill="#D83B38"/>
+          <rect class="ek2" x="6.2" y="14.2" width="3.8" height="3.8" rx="0.3" fill="#D83B38"/>
+        </g>
+      </g>
+    </g>
+
+    <!-- Centered "nib." display wordmark -->
+    <g font-size="112" font-weight="700" fill="#EDE9DF">
+      <text class="l" style="--d:0.38s" x="502" y="280">n</text>
+      <text class="l" style="--d:0.46s" x="568" y="280">i</text>
+      <text class="l" style="--d:0.54s" x="597" y="280">b</text>
+      <text class="l-dot" x="668" y="280">.</text>
+    </g>
+
+    <!-- Centered tagline and stack credit -->
+    <text class="tag" x="600" y="336" text-anchor="middle" font-size="34" font-weight="700" letter-spacing="-0.4" fill="url(#redText)">Don't adapt. Remap.</text>
+    <text class="sub" x="600" y="376" text-anchor="middle" font-size="19.5" font-weight="400" fill="#B6B1A7">Built with Blood. Powered by OpenTabletDriver.</text>
+  </g>
+
+  <rect x="1" y="1" width="1198" height="428" rx="28" fill="none" stroke="#31201F" stroke-width="1.8"/>
+</svg>
