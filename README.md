@@ -90,7 +90,7 @@ tablet-controls --setup --apply   # Install user service (systemd / LaunchAgent 
 | **macOS** | `launchd` LaunchAgent + `NSPanel` floating overlay | Frontmost app via AppleScript |
 | **Windows** | Startup entry + borderless topmost panel | Win32 foreground process |
 
-To build from source, you need [Blood](https://github.com/anomalyco/blood) (`0.0.27`), Clang, and `wgpu-native` v29 (Linux):
+To build from source, you need [Blood](https://github.com/anomalyco/blood) (`0.0.28`), Clang, and `wgpu-native` v29 (Linux):
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"

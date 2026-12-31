@@ -23,7 +23,7 @@ examples/settings.json        # Starter settings file
 scripts/                      # Build & wgpu-native helpers
 install.sh                    # Linux/macOS installer (auto-detects USB tablet or routes to PR skill)
 install.ps1                   # Windows installer
-workspace.blood               # Blood workspace root (toolchain 0.0.27)
+workspace.blood               # Blood workspace root (toolchain 0.0.28)
 ```
 
 ## Choose the Right Workflow

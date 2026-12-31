@@ -80,7 +80,7 @@ otd save-defaults
 
 ## 4. Install Blood toolchain & Linux GPU UI prerequisites
 
-1. **Blood compiler** (v0.0.27+):
+1. **Blood compiler** (v0.0.28+):
    ```sh
    curl -fsSL https://blood-lang.org/install.sh | sh
    export PATH="$HOME/.blood/bin:$PATH"
