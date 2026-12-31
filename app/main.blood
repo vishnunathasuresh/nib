@@ -1055,6 +1055,9 @@ pub fn main() -> u8 {
         }
 
         let devices_root = resolve_devices_root()
+        if try_run_cli(args, devices_root) is .Some(rc) {
+            return rc
+        }
         if setup_mode {
             return run_setup_cli(devices_root, setup_apply)
         }

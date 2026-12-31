@@ -240,3 +240,16 @@ test "headless UI renders Area and Discover subview cleanly" {
     let _ = w.step_with(state, mut sh, text, draw_app)
     assert state.plugin_subview is .Discover
 }
+
+test "cli dispatches index-0 commands cleanly" {
+    provide { std.sys.Host } {
+        assert try_run_cli(["help"], "devices") is .Some(0u8)
+        assert try_run_cli(["--help"], "devices") is .Some(0u8)
+        assert try_run_cli([], "devices") is .None
+        assert try_run_cli(["--demo"], "devices") is .None
+        assert cli_parse_bool("on") is .Some(true)
+        assert cli_parse_bool("off") is .Some(false)
+        assert cli_parse_f64("1.35") is .Some(_)
+        assert cli_parse_f64("nope") is .None
+    }
+}

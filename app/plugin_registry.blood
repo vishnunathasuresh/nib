@@ -395,8 +395,10 @@ pub fn load_cached_or_curated_catalog(installed_pkgs: Vec<str>) -> PluginCatalog
         let raw = std.sys.Fs.read_text(cache_path) catch { _ => "" }
         if !raw.is_empty() {
             if parse_plugin_catalog_json(raw) is .Some(cached) {
-                let plugins = reconcile_catalog_with_installed(mut cached.plugins, installed_pkgs, load_installed_meta(), cached.otd_version)
-                return PluginCatalog { otd_version: cached.otd_version, plugins, fetched_from_cache: true, last_error: "" }
+                if !cached.plugins.is_empty() {
+                    let plugins = reconcile_catalog_with_installed(mut cached.plugins, installed_pkgs, load_installed_meta(), cached.otd_version)
+                    return PluginCatalog { otd_version: cached.otd_version, plugins, fetched_from_cache: true, last_error: "" }
+                }
             }
         }
     }

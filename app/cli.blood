@@ -1,0 +1,571 @@
+namespace tablet_controls
+
+priv fn cli_out(msg: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out("$msg\n") catch { _ => () }
+}
+
+priv fn cli_err(msg: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: $msg")
+}
+
+priv fn cli_flag_value(args: Vec<str>, flag: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1u64 < args.len() {
+            return .Some(args[i + 1u64].clone())
+        }
+    }
+    .None
+}
+
+priv fn cli_has_flag(args: Vec<str>, flag: str) -> bool {
+    for i in 0..args.len() {
+        if args[i] == flag { return true }
+    }
+    false
+}
+
+priv fn cli_parse_bool(s: str) -> Option<bool> {
+    let t = ascii_lower(s.trim())
+    if t == "on" || t == "true" || t == "1" || t == "yes" { .Some(true) }
+    else if t == "off" || t == "false" || t == "0" || t == "no" { .Some(false) }
+    else { .None }
+}
+
+priv fn cli_parse_f64(s: str) -> Option<f64> {
+    let t = s.trim()
+    if t.is_empty() { return .None }
+    let neg = t.starts_with("-")
+    let start = if neg || t.starts_with("+") { 1u64 } else { 0u64 }
+    let whole: f64 = 0.0
+    let frac: f64 = 0.0
+    let scale: f64 = 1.0
+    let seen_dot = false
+    let digits: u64 = 0u64
+    for i in start..t.len() {
+        let b = t.byte(i)
+        if b == 46u8 {
+            if seen_dot { return .None }
+            seen_dot = true
+        } else if b >= 48u8 && b <= 57u8 {
+            let d = (b - 48u8).to_f64()
+            digits += 1u64
+            if !seen_dot {
+                whole = whole * 10.0 + d
+            } else {
+                scale = scale * 10.0
+                frac = frac + d / scale
+            }
+        } else {
+            return .None
+        }
+    }
+    if digits == 0u64 { return .None }
+    let val = whole + frac
+    .Some(if neg { -val } else { val })
+}
+
+priv fn cli_parse_i64(s: str) -> Option<i64> {
+    match cli_parse_f64(s) {
+        .Some(v) => .Some(v.to_i64())
+        .None => .None
+    }
+}
+
+priv fn cli_resolve_device(devices_root: str, args: Vec<str>) -> DeviceSpec needs { std.sys.Env, std.sys.Fs } {
+    let devices = discover_devices(devices_root)
+    if cli_flag_value(args, "--device") is .Some(want) {
+        for i in 0..devices.len() {
+            if eq_ignore_ascii_case(devices[i].id, want) || eq_ignore_ascii_case(devices[i].otd.tablet_name, want) {
+                return clone_device(devices[i])
+            }
+        }
+    }
+    for i in 0..devices.len() {
+        if probe_usb_connected(USB_SYSFS_ROOT, devices[i].usb) {
+            return clone_device(devices[i])
+        }
+    }
+    if !devices.is_empty() { clone_device(devices[0]) } else { huion_hs610_default() }
+}
+
+priv fn cli_print_help() needs { std.sys.Stdio } {
+    cli_out("""
+nib — universal drawing tablet controller CLI
+
+Usage:
+  nib [ui options]              Launch floating overlay panel
+  nib <command> [args]          Run headless CLI command (no GPU init)
+
+UI & daemon:
+  nib toggle                    Toggle floating overlay panel
+  nib --daemon                  Run zero-GPU background daemon
+  nib --window                  Launch in standard OS window
+  nib --demo [--tab <name>]     Preview mode (tablet|area|pen|soft|plugins)
+  nib setup [--apply]           Inspect / configure daemon, keybind & plugins
+  nib --validate-devices        Validate all devices/*/device.json manifests
+
+Inspection:
+  nib status [--device <slug>]  Show device, filter, OTD version & settings path
+  nib devices                   List integrated & live OpenTabletDriver tablets
+
+Settings & profiles:
+  nib settings get              Print settings.json
+  nib settings set-enabled <on|off>
+  nib group <pressKeys|touchRing|softKeys> <on|off|inherit> [--profile <app>]
+  nib bind list [--profile <app>]
+  nib bind set <controlId> <action> [--profile <app>]
+  nib bind clear <controlId> [--profile <app>]
+  nib gamma get [--profile <app>]
+  nib gamma set <0.25..4.0> [--profile <app>]
+  nib profile list
+  nib profile add <appId>
+  nib profile remove <appId>
+  nib softzone set [--enabled <on|off>] [--height <1..25>] [--arm <1|2>]
+
+Working area (OpenTabletDriver):
+  nib area get [--device <slug>]
+  nib area set [--mode "Full Area"|"Screen Ratio"] [--rotation 0|90|180|270]
+               [--tracking absolute|mouse] [--aspect-lock on|off]
+               [--clipping on|off] [--limit on|off] [--display <index>]
+
+Plugins (OpenTabletDriver):
+  nib plugin list [--device <slug>]
+  nib plugin catalog [--refresh] [--query <text>] [--category <cat>]
+  nib plugin enable <filter|tool> <id> [--device <slug>]
+  nib plugin disable <filter|tool> <id> [--device <slug>]
+  nib plugin install <abs-zip-path> [--device <slug>]
+  nib plugin uninstall <packageFolder> [--device <slug>]
+  nib plugin prompt <pluginId>  Print Integrate-with-Agent prompt to stdout
+""")
+}
+
+priv fn cli_parse_group(name: str) -> Option<ControlGroup> {
+    let g = ascii_lower(name.trim())
+    if g == "presskeys" || g == "press_keys" || g == "press-keys" { .Some(.PressKeys) }
+    else if g == "touchring" || g == "touch_ring" || g == "touch-ring" || g == "ring" { .Some(.TouchRing) }
+    else if g == "softkeys" || g == "soft_keys" || g == "soft-keys" || g == "soft" { .Some(.SoftKeys) }
+    else { .None }
+}
+
+priv fn cli_save_settings(path: str, s: Settings, rev: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    match save_settings_at(path, s, rev) {
+        .Ok(_) => 0u8
+        .Err(err) => { cli_err(err); 1u8 }
+    }
+}
+
+/// Dispatches headless CLI commands. Returns `Some(exit_code)` when handled, `None` to launch UI.
+/// Note: in Blood, `std.os.args()` excludes `argv[0]`, so the command is at index 0.
+pub fn try_run_cli(args: Vec<str>, devices_root: str) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    if args.is_empty() { return .None }
+    let cmd = args[0]
+
+    if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        cli_print_help()
+        return .Some(0u8)
+    }
+
+    if cmd == "devices" {
+        let devices = discover_devices(devices_root)
+        let live = discover_otd_tablets()
+        for i in 0..devices.len() {
+            let d = devices[i]
+            cli_out("${d.id}\t${d.name}\t${d.usb.vendor_id}\t${d.otd.tablet_name}")
+        }
+        for i in 0..live.len() {
+            let name = live[i]
+            let found = false
+            for j in 0..devices.len() {
+                if eq_ignore_ascii_case(devices[j].otd.tablet_name, name) { found = true; break }
+            }
+            if !found { cli_out("otd-live\t$name\t-\t$name") }
+        }
+        return .Some(0u8)
+    }
+
+    if cmd == "status" {
+        let dev = cli_resolve_device(devices_root, args)
+        let st = probe_status(dev)
+        let sp = settings_path_for(dev)
+        let otd_ver = get_otd_version()
+        cli_out("device: ${dev.name} (${dev.id})")
+        cli_out("otd_tablet: ${dev.otd.tablet_name}")
+        cli_out("otd_version: $otd_ver")
+        cli_out("connected: ${st.connected}")
+        cli_out("filter_loaded: ${st.filter_loaded}")
+        cli_out("settings_path: $sp")
+        cli_out("running_apps: ${st.running_apps.len()}")
+        return .Some(0u8)
+    }
+
+    if cmd == "settings" && args.len() >= 2u64 {
+        let dev = cli_resolve_device(devices_root, args)
+        let sp = settings_path_for(dev)
+        let ver = match load_settings_at(sp) {
+            .Ok(v) => v
+            .Err(err) => { cli_err(err); return .Some(1u8) }
+        }
+        let sub = args[1]
+        if sub == "get" {
+            cli_out(serialize_settings_json(ver.settings))
+            return .Some(0u8)
+        }
+        if sub == "set-enabled" && args.len() >= 3u64 {
+            match cli_parse_bool(args[2]) {
+                .Some(on) => {
+                    let s = ver.settings
+                    s.enabled = on
+                    let rc = cli_save_settings(sp, s, ver.revision)
+                    if rc == 0u8 { cli_out("enabled: $on") }
+                    return .Some(rc)
+                }
+                .None => { cli_err("expected on|off"); return .Some(1u8) }
+            }
+        }
+        cli_err("unknown settings subcommand '$sub' (try: nib help)")
+        return .Some(1u8)
+    }
+
+    if cmd == "group" && args.len() >= 3u64 {
+        let dev = cli_resolve_device(devices_root, args)
+        let sp = settings_path_for(dev)
+        let group = match cli_parse_group(args[1]) {
+            .Some(g) => g
+            .None => { cli_err("expected pressKeys|touchRing|softKeys"); return .Some(1u8) }
+        }
+        let prof = cli_flag_value(args, "--profile")
+        let val_s = ascii_lower(args[2].trim())
+        let val: Option<bool> = if val_s == "inherit" {
+            .None
+        } else {
+            match cli_parse_bool(val_s) {
+                .Some(b) => .Some(b)
+                .None => { cli_err("expected on|off|inherit"); return .Some(1u8) }
+            }
+        }
+        let ver = match load_settings_at(sp) {
+            .Ok(v) => v
+            .Err(err) => { cli_err(err); return .Some(1u8) }
+        }
+        let s = ver.settings
+        set_group_field(mut s, prof, group, val)
+        let rc = cli_save_settings(sp, s, ver.revision)
+        if rc == 0u8 { cli_out("updated ${args[1]} = $val_s") }
+        return .Some(rc)
+    }
+
+    if cmd == "bind" && args.len() >= 2u64 {
+        let dev = cli_resolve_device(devices_root, args)
+        let sp = settings_path_for(dev)
+        let prof = cli_flag_value(args, "--profile")
+        let ver = match load_settings_at(sp) {
+            .Ok(v) => v
+            .Err(err) => { cli_err(err); return .Some(1u8) }
+        }
+        let sub = args[1]
+        if sub == "list" {
+            for i in 0..dev.express.len() {
+                let c = dev.express[i]
+                cli_out("${c.id}\t${effective_binding(ver.settings, dev, prof, c.id)}")
+            }
+            for i in 0..dev.pen.len() {
+                let c = dev.pen[i]
+                cli_out("${c.id}\t${effective_binding(ver.settings, dev, prof, c.id)}")
+            }
+            for i in 0..dev.soft.len() {
+                let c = dev.soft[i]
+                cli_out("${c.id}\t${effective_binding(ver.settings, dev, prof, c.id)}")
+            }
+            return .Some(0u8)
+        }
+        if sub == "set" && args.len() >= 4u64 {
+            let cid = args[2]
+            let action = args[3]
+            if validate_action(action) is .Some(err) {
+                cli_err(err)
+                return .Some(1u8)
+            }
+            let s = ver.settings
+            set_binding(mut s, prof, cid, .Some(action.clone()))
+            let rc = cli_save_settings(sp, s, ver.revision)
+            if rc == 0u8 { cli_out("$cid = $action") }
+            return .Some(rc)
+        }
+        if sub == "clear" && args.len() >= 3u64 {
+            let cid = args[2]
+            let s = ver.settings
+            let next: Option<str> = if prof is .Some(_) { .None } else { .Some("") }
+            set_binding(mut s, prof, cid, next)
+            let rc = cli_save_settings(sp, s, ver.revision)
+            if rc == 0u8 { cli_out("cleared $cid") }
+            return .Some(rc)
+        }
+        cli_err("unknown bind subcommand '$sub' (try: nib help)")
+        return .Some(1u8)
+    }
+
+    if cmd == "gamma" && args.len() >= 2u64 {
+        let dev = cli_resolve_device(devices_root, args)
+        let sp = settings_path_for(dev)
+        let prof = cli_flag_value(args, "--profile")
+        let ver = match load_settings_at(sp) {
+            .Ok(v) => v
+            .Err(err) => { cli_err(err); return .Some(1u8) }
+        }
+        let sub = args[1]
+        if sub == "get" {
+            cli_out("${effective_pressure_gamma(ver.settings, prof)}")
+            return .Some(0u8)
+        }
+        if sub == "set" && args.len() >= 3u64 {
+            let g = match cli_parse_f64(args[2]) {
+                .Some(v) if v >= 0.25 && v <= 4.0 => v
+                _ => { cli_err("gamma must be a number between 0.25 and 4.0"); return .Some(1u8) }
+            }
+            let s = ver.settings
+            set_pressure_gamma(mut s, prof, .Some(g))
+            let rc = cli_save_settings(sp, s, ver.revision)
+            if rc == 0u8 { cli_out("gamma = $g") }
+            return .Some(rc)
+        }
+        cli_err("unknown gamma subcommand '$sub' (try: nib help)")
+        return .Some(1u8)
+    }
+
+    if cmd == "profile" && args.len() >= 2u64 {
+        let dev = cli_resolve_device(devices_root, args)
+        let sp = settings_path_for(dev)
+        let ver = match load_settings_at(sp) {
+            .Ok(v) => v
+            .Err(err) => { cli_err(err); return .Some(1u8) }
+        }
+        let sub = args[1]
+        if sub == "list" {
+            for i in 0..ver.settings.apps.len() {
+                cli_out(ver.settings.apps[i].id)
+            }
+            return .Some(0u8)
+        }
+        if sub == "add" && args.len() >= 3u64 {
+            let id = args[2].trim()
+            if validate_app_id(id) is .Some(err) { cli_err(err); return .Some(1u8) }
+            let s = ver.settings
+            add_app_profile(mut s, id)
+            let rc = cli_save_settings(sp, s, ver.revision)
+            if rc == 0u8 { cli_out("added profile $id") }
+            return .Some(rc)
+        }
+        if sub == "remove" && args.len() >= 3u64 {
+            let id = args[2].trim()
+            let s = ver.settings
+            remove_app_profile(mut s, id)
+            let rc = cli_save_settings(sp, s, ver.revision)
+            if rc == 0u8 { cli_out("removed profile $id") }
+            return .Some(rc)
+        }
+        cli_err("unknown profile subcommand '$sub' (try: nib help)")
+        return .Some(1u8)
+    }
+
+    if cmd == "softzone" && args.len() >= 2u64 && args[1] == "set" {
+        let dev = cli_resolve_device(devices_root, args)
+        let sp = settings_path_for(dev)
+        let ver = match load_settings_at(sp) {
+            .Ok(v) => v
+            .Err(err) => { cli_err(err); return .Some(1u8) }
+        }
+        let s = ver.settings
+        s.global.has_soft_zones = true
+        if cli_flag_value(args, "--enabled") is .Some(ev) {
+            match cli_parse_bool(ev) {
+                .Some(b) => { s.global.soft_zones.has_enabled = true; s.global.soft_zones.enabled = b }
+                .None => { cli_err("expected --enabled on|off"); return .Some(1u8) }
+            }
+        }
+        if cli_flag_value(args, "--height") is .Some(hv) {
+            match cli_parse_f64(hv) {
+                .Some(h) if h >= 1.0 && h <= 25.0 => { s.global.soft_zones.has_height_percent = true; s.global.soft_zones.height_percent = h }
+                _ => { cli_err("--height must be between 1 and 25"); return .Some(1u8) }
+            }
+        }
+        if cli_flag_value(args, "--arm") is .Some(av) {
+            match cli_parse_i64(av) {
+                .Some(b) if b == 1 || b == 2 => { s.global.soft_zones.has_arm_pen_button = true; s.global.soft_zones.arm_pen_button = b }
+                _ => { cli_err("--arm must be 1 or 2"); return .Some(1u8) }
+            }
+        }
+        let rc = cli_save_settings(sp, s, ver.revision)
+        if rc == 0u8 { cli_out("softzone updated") }
+        return .Some(rc)
+    }
+
+    if cmd == "area" && args.len() >= 2u64 {
+        let dev = cli_resolve_device(devices_root, args)
+        let sub = args[1]
+        let cfg = match read_area_config(dev) {
+            .Ok(c) => c
+            .Err(err) => { cli_err(err); return .Some(1u8) }
+        }
+        if sub == "get" {
+            cli_out("tablet: ${dev.otd.tablet_name}")
+            cli_out("size_mm: ${cfg.tablet_w} x ${cfg.tablet_h}")
+            cli_out("center_mm: ${cfg.tablet_x}, ${cfg.tablet_y}")
+            cli_out("rotation: ${cfg.rotation}")
+            cli_out("output_mode: ${cfg.output_mode}")
+            cli_out("lock_aspect_ratio: ${cfg.lock_aspect_ratio}")
+            cli_out("clipping: ${cfg.clipping}")
+            cli_out("area_limiting: ${cfg.area_limiting}")
+            for i in 0..cfg.displays.len() { cli_out("display[$i]: ${cfg.displays[i]}") }
+            return .Some(0u8)
+        }
+        if sub == "set" {
+            if cli_flag_value(args, "--mode") is .Some(m) {
+                if eq_ignore_ascii_case(m, "Full Area") {
+                    cfg.tablet_w = cfg.full_w
+                    cfg.tablet_h = cfg.full_h
+                    cfg.tablet_x = cfg.full_w * 0.5
+                    cfg.tablet_y = cfg.full_h * 0.5
+                    cfg.lock_aspect_ratio = false
+                } else if eq_ignore_ascii_case(m, "Screen Ratio") {
+                    cfg.tablet_w = cfg.full_w
+                    cfg.tablet_h = cfg.full_w * 9.0 / 16.0
+                    if cfg.tablet_h > cfg.full_h {
+                        cfg.tablet_h = cfg.full_h
+                        cfg.tablet_w = cfg.full_h * 16.0 / 9.0
+                    }
+                    cfg.tablet_x = cfg.full_w * 0.5
+                    cfg.tablet_y = cfg.full_h * 0.5
+                    cfg.lock_aspect_ratio = true
+                } else {
+                    cli_err("--mode must be 'Full Area' or 'Screen Ratio'")
+                    return .Some(1u8)
+                }
+            }
+            if cli_flag_value(args, "--rotation") is .Some(rv) {
+                match cli_parse_i64(rv) {
+                    .Some(r) if r == 0 || r == 90 || r == 180 || r == 270 => cfg.rotation = r
+                    _ => { cli_err("--rotation must be 0, 90, 180, or 270"); return .Some(1u8) }
+                }
+            }
+            if cli_flag_value(args, "--tracking") is .Some(tv) {
+                let lt = ascii_lower(tv)
+                if lt == "mouse" || lt == "relative" { cfg.output_mode = "Relative Mode" }
+                else if lt == "absolute" || lt == "pen" { cfg.output_mode = "Absolute Mode" }
+                else { cli_err("--tracking must be absolute|mouse"); return .Some(1u8) }
+            }
+            if cli_flag_value(args, "--aspect-lock") is .Some(bv) {
+                if cli_parse_bool(bv) is .Some(b) { cfg.lock_aspect_ratio = b }
+                else { cli_err("--aspect-lock must be on|off"); return .Some(1u8) }
+            }
+            if cli_flag_value(args, "--clipping") is .Some(bv) {
+                if cli_parse_bool(bv) is .Some(b) { cfg.clipping = b }
+                else { cli_err("--clipping must be on|off"); return .Some(1u8) }
+            }
+            if cli_flag_value(args, "--limit") is .Some(bv) {
+                if cli_parse_bool(bv) is .Some(b) { cfg.area_limiting = b }
+                else { cli_err("--limit must be on|off"); return .Some(1u8) }
+            }
+            if cli_flag_value(args, "--display") is .Some(dv) {
+                match cli_parse_i64(dv) {
+                    .Some(ix) if ix >= 0 => cfg.display_index = ix
+                    _ => { cli_err("--display must be >= 0"); return .Some(1u8) }
+                }
+            }
+            match apply_area_config(dev, cfg) {
+                .Ok(applied) => {
+                    cli_out("applied area: ${applied.tablet_w} x ${applied.tablet_h} mm @ ${applied.rotation}° (${applied.output_mode})")
+                    return .Some(0u8)
+                }
+                .Err(err) => { cli_err(err); return .Some(1u8) }
+            }
+        }
+        cli_err("unknown area subcommand '$sub' (try: nib help)")
+        return .Some(1u8)
+    }
+
+    if cmd == "plugin" && args.len() >= 2u64 {
+        let dev = cli_resolve_device(devices_root, args)
+        let sub = args[1]
+        if sub == "list" {
+            match list_driver_plugins(dev) {
+                .Ok(snap) => {
+                    cli_out("packages:")
+                    for i in 0..snap.packages.len() { cli_out("  ${snap.packages[i]}") }
+                    cli_out("filters:")
+                    for i in 0..snap.filters.len() {
+                        let f = snap.filters[i]
+                        cli_out("  ${if f.enabled { "on " } else { "off" }}\t${f.id}\t${f.name}")
+                    }
+                    cli_out("tools:")
+                    for i in 0..snap.tools.len() {
+                        let t = snap.tools[i]
+                        cli_out("  ${if t.enabled { "on " } else { "off" }}\t${t.id}\t${t.name}")
+                    }
+                    return .Some(0u8)
+                }
+                .Err(err) => { cli_err(err); return .Some(1u8) }
+            }
+        }
+        if sub == "catalog" {
+            let pkgs: Vec<str> = match list_driver_plugins(dev) {
+                .Ok(snap) => snap.packages
+                .Err(_) => []
+            }
+            let refresh = cli_has_flag(args, "--refresh")
+            let cat = if refresh {
+                match fetch_plugin_catalog(pkgs, true) {
+                    .Ok(c) => c
+                    .Err(err) => { cli_err(err); return .Some(1u8) }
+                }
+            } else {
+                load_cached_or_curated_catalog(pkgs)
+            }
+            let q = cli_flag_value(args, "--query") ?? ""
+            let cfilter = cli_flag_value(args, "--category") ?? "All"
+            let filtered = filter_registry_plugins(cat.plugins, q, cfilter, "All")
+            for i in 0..filtered.len() {
+                let p = filtered[i]
+                cli_out("${p.id}\t${p.version}\t${p.category}\t${p.name}")
+            }
+            return .Some(0u8)
+        }
+        if (sub == "enable" || sub == "disable") && args.len() >= 4u64 {
+            let kind: DriverPluginKind = if ascii_lower(args[2]) == "tool" { .Tool } else { .Filter }
+            let id = args[3]
+            let enable = sub == "enable"
+            let ch: Vec<DriverPluginChange> = [DriverPluginChange { kind, id: id.clone(), enabled: enable }]
+            match apply_driver_plugin_changes(dev, ch) {
+                .Ok(_) => { cli_out("${if enable { "enabled" } else { "disabled" }} $id"); return .Some(0u8) }
+                .Err(err) => { cli_err(err); return .Some(1u8) }
+            }
+        }
+        if sub == "install" && args.len() >= 3u64 {
+            match install_driver_plugin_zip(dev, args[2]) {
+                .Ok(_) => { cli_out("installed ${args[2]}"); return .Some(0u8) }
+                .Err(err) => { cli_err(err); return .Some(1u8) }
+            }
+        }
+        if sub == "uninstall" && args.len() >= 3u64 {
+            match uninstall_driver_plugin(dev, args[2]) {
+                .Ok(_) => { cli_out("uninstalled ${args[2]}"); return .Some(0u8) }
+                .Err(err) => { cli_err(err); return .Some(1u8) }
+            }
+        }
+        if sub == "prompt" && args.len() >= 3u64 {
+            let want = args[2]
+            let cat = load_cached_or_curated_catalog([])
+            for i in 0..cat.plugins.len() {
+                if eq_ignore_ascii_case(cat.plugins[i].id, want) {
+                    cli_out(build_agent_integration_prompt(cat.plugins[i], .None))
+                    return .Some(0u8)
+                }
+            }
+            cli_err("plugin '$want' not found in catalog (run: nib plugin catalog)")
+            return .Some(1u8)
+        }
+        cli_err("unknown plugin subcommand '$sub' (try: nib help)")
+        return .Some(1u8)
+    }
+
+    .None
+}
